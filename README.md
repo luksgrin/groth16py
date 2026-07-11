@@ -158,6 +158,10 @@ uv run pytest                    # Python acceptance tests (§11)
 5. **M5** — setup: native single-party from `.r1cs` or `.circom` (§8) ✓
 6. **M6** — packaging: abi3 wheels + CI (§13)
 
+M1–M5 are validated end-to-end, including the **real tornado `withdraw` circuit** (ported to
+circom 2 in [`circuits/`](./circuits)): in-process compile → setup → wasmi witness → prove →
+verify, 28k constraints (§11.6).
+
 ## Security (§14)
 
 Native setup is **single-party, not a ceremony** — never use its output for mainnet value;
