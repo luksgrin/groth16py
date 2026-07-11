@@ -20,6 +20,9 @@ wheels/
 *.pyd
 *.dylib
 
+# Generated docs (cargo doc -> target/doc already covered; pdoc output)
+/docs/
+
 # OS / editor
 .DS_Store
 .idea/

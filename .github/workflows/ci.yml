@@ -1,22 +1,23 @@
 name: CI
 
-# §13: cargo test, maturin develop + pytest per platform. Node-free.
-# The Foundry+anvil (§11.4) and modern-circom (§11.6) jobs are added with M3/M4.
-
+# Manual-only (workflow_dispatch): no automatic runs on push/PR — trigger from the Actions tab.
+# §13: cargo test (default + native), maturin develop + pytest per platform, and an
+# anvil on-chain parity job. Node-free; pure Rust (no protoc/wasmer).
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   rust:
-    name: cargo test
+    name: cargo test (default + native)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Default features: pure-arkworks crypto core (fast, no circom crates).
       - run: cargo test --all --verbose
+      # Native feature: in-process circom compile + wasmi witness + zkey import.
+      - run: cargo test --features native --verbose
 
   python:
     name: maturin + pytest (uv)
@@ -31,7 +32,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # uv-managed venv; no Node, no wasmer.
+      # uv-managed venv; the wheel bundles the `native` feature (circom + wasmi) — no protoc,
+      # no wasmer, no Node.
       - run: uv venv --python ${{ matrix.python-version }}
       - run: uv pip install maturin pytest
       - run: uv run maturin develop

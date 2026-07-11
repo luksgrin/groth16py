@@ -10,10 +10,23 @@ are all general. The tornado `withdraw` circuit is just the driving example.
 `pip install groth16py`: `abi3` wheels, no Rust toolchain at install time. Sits alongside
 [`pedersenpy`](https://github.com/luksgrin/pedersen-py) in the `<primitive>py` family.
 
-> **Status:** scaffold. Module layout and public API are in place; cryptographic bodies are
-> `todo!()` stubs pending implementation per the milestones below. See
-> [`groth16py-spec.md`](./groth16py-spec.md) for the authoritative spec (section numbers
+> **Status:** the full lifecycle is implemented and tested — encoding + VK import,
+> verification, the Solidity emitter (both ABI styles, with on-chain parity on anvil),
+> in-process circom compilation + `wasmi` witness generation, single-party setup, and
+> **snarkjs ceremony `.zkey` import** (M1–M5). Validated end-to-end on the real tornado
+> `withdraw` circuit. Remaining: the cross-platform wheel/release matrix (M6). See
+> [`groth16py-spec.md`](./groth16py-spec.md) for the authoritative spec (section numbers are
 > referenced throughout the source).
+
+## Features
+
+| | |
+|---|---|
+| **Verify** | in-process, WASM-free; Ethereum `bytes` or snarkjs JSON proof layouts |
+| **Solidity export** | general over any BN254 VK; canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants; anvil-verified |
+| **Prove** | fully in-process from `.circom` source — circom compiler + `wasmi` interpreter, no wasmer/protoc/Node/external tools |
+| **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
+| **Pure Rust** | no wasmer, no protoc, no clang; `abi3` wheels install with no toolchain |
 
 ## Why
 
@@ -146,14 +159,41 @@ Python tooling is [uv](https://docs.astral.sh/uv/)-based; the extension builds w
 No external build tools are needed (no protoc/clang/wasmer); a `maturin` build compiles the
 circom compiler crates from source (~1–2 min), while the Rust-only `cargo test` skips them.
 
-```sh
-cargo test                       # Rust core (encoding, verify, setup, prove_wtns, emitter) — seconds
+Common tasks are wrapped in the [`Makefile`](./Makefile):
 
-uv venv                          # create .venv
-uv pip install maturin pytest    # install build + test tooling into it
-uv run maturin develop           # build the extension (native: circom + wasmi) into .venv
-uv run pytest                    # Python acceptance tests (§11)
+```sh
+make test          # Rust crypto core (default features, seconds)
+make test-native   # Rust tests incl. in-process circom + wasmi + zkey import
+make dev           # build the extension into a uv venv (maturin develop)
+make pytest        # Python test suite
+make docs          # Rust + Python API docs
+make wheel         # release abi3 wheel for this platform
 ```
+
+## Documentation
+
+- **Rust** — `cargo doc --features native --no-deps` (→ `target/doc/groth16py/index.html`).
+- **Python** — `uv run pdoc groth16py -o docs/python` (reads the compiled module's
+  docstrings; → `docs/python/index.html`).
+
+Both are built and uploaded as artifacts by the `docs` workflow. The crate is **not on
+crates.io / docs.rs**: the `native` feature depends on circom's compiler crates by git rev,
+which crates.io rejects — so docs are built from source here.
+
+## Packaging & CI
+
+`abi3` wheels via `maturin` (CPython ≥ 3.9), for manylinux x86_64/aarch64, macOS
+x86_64/arm64, and Windows x64. Because the whole `native` path is pure Rust (no
+protoc/clang/wasmer), the circom crates just cross-compile; `pip install` needs no build
+tools. The circom crates are pinned by git rev for reproducibility.
+
+Workflows (all **manual-only** — `workflow_dispatch`, trigger from the Actions tab):
+
+| Workflow | Does |
+|---|---|
+| `ci.yml` | `cargo test` (default + native), `pytest` per platform, anvil parity |
+| `wheels.yml` | build the abi3 wheel matrix + sdist; optional PyPI publish (`publish` input) |
+| `docs.yml` | build + upload the Rust and Python API docs |
 
 ## Milestones (§15)
 

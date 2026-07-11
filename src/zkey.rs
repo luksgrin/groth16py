@@ -8,7 +8,7 @@
 //! Adapted from `ark-circom` (arkworks-rs/circom-compat, MIT/Apache — GPL-compatible) for
 //! arkworks 0.5. The load-bearing subtlety is the field encoding: snarkjs stores curve
 //! coordinates in **Montgomery form**, so we set them via `Fq::new_unchecked` (no extra
-//! multiply by R), and coefficients are stored times `R^2`, undone in [`deserialize_fr`].
+//! multiply by R), and coefficients are stored times `R^2`, undone in `deserialize_fr`.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};

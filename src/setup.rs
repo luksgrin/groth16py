@@ -19,7 +19,7 @@ pub(crate) enum ProvingSource {
 
 /// A Groth16 proving key, opaque across the FFI (§4, §10).
 ///
-/// Holds the `ark_groth16::ProvingKey<Bn254>` plus how to prove with it ([`ProvingSource`]):
+/// Holds the `ark_groth16::ProvingKey<Bn254>` plus how to prove with it (`ProvingSource`):
 /// native single-party setup (carries the R1CS) or an imported ceremony CRS (carries the
 /// matrices). When produced by `setup_circom` / `import_zkey(..., circom)`, it also carries
 /// the circuit's `.wasm` witness calculator so `prove(pk, inputs)` needs nothing else.
