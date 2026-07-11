@@ -7,16 +7,10 @@ export — with **no Node.js** and **no WASM runtime (pure Rust)**.
 Not tied to any one circuit: the number of public inputs, the VK, and the circuit inputs
 are all general. The tornado `withdraw` circuit is just the driving example.
 
-`pip install groth16py`: `abi3` wheels, no Rust toolchain at install time. Sits alongside
-[`pedersenpy`](https://github.com/luksgrin/pedersen-py) in the `<primitive>py` family.
+**Guiding principle — composition, not reimplementation:** every cryptographic
+capability maps to an existing arkworks / circom-compat crate. This repo is *glue* — PyO3
+bindings, encoding adapters, and a Solidity template — never new crypto.
 
-> **Status:** the full lifecycle is implemented and tested — encoding + VK import,
-> verification, the Solidity emitter (both ABI styles, with on-chain parity on anvil),
-> in-process circom compilation + `wasmi` witness generation, single-party setup, and
-> **snarkjs ceremony `.zkey` import** (M1–M5). Validated end-to-end on the real tornado
-> `withdraw` circuit. Remaining: the cross-platform wheel/release matrix (M6). See
-> [`groth16py-spec.md`](./groth16py-spec.md) for the authoritative spec (section numbers are
-> referenced throughout the source).
 
 ## Features
 
@@ -28,45 +22,65 @@ are all general. The tornado `withdraw` circuit is just the driving example.
 | **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
 | **Pure Rust** | no wasmer, no protoc, no clang; `abi3` wheels install with no toolchain |
 
-## Why
 
-Replaces the Node-based proving/verification shim (`scripts/prove.js`) in `tornadopy` with
-a pip-installable, Node-free component. Supersedes `zkpy` (wraps circom/snarkjs, needs Node)
-and `python-snarks` (pure-Python, alpha `wasmer`, "research only").
+## Install
 
-**Guiding principle — composition, not reimplementation (§1.1):** every cryptographic
-capability maps to an existing arkworks / circom-compat crate. This repo is *glue* — PyO3
-bindings, encoding adapters, and a Solidity template — never new crypto.
+```sh
+pip install groth16py     # abi3 wheels — no Rust, no Node, no build tools
+```
 
-## API sketch (§10)
+## Quick start
+
+A complete prove-and-verify, start to finish: prove you know two factors `a, b` of a public
+product `c`, with the whole circom → witness → proof pipeline running in-process.
 
 ```python
 import groth16py
 
-# construct a verifier from a snarkjs VK
-vk = groth16py.VerifyingKey.from_snarkjs_file("withdraw_verification_key.json")
+# 1. A tiny circuit: c = a * b, with c the public output.
+with open("mul.circom", "w") as f:
+    f.write("""
+pragma circom 2.0.0;
+template Mul() {
+    signal input a;
+    signal input b;
+    signal output c;
+    c <== a * b;
+}
+component main = Mul();
+""")
+
+# 2. Setup — compiles the circuit in-process (single-party; UNSAFE for mainnet funds).
+pk, vk = groth16py.setup_circom("mul.circom")
+
+# 3. Prove a=3, b=4 — the witness is computed in-process by running the circuit.
+proof = groth16py.prove(pk, {"a": 3, "b": 4})       # -> Ethereum `bytes` proof
+
+# 4. Verify against the public output c = 12.
 verifier = groth16py.Verifier(vk)
+assert verifier.verify(proof, [12]) is True
+assert verifier.verify(proof, [13]) is False
 
-# verify (no WASM involved)
-verifier.verify(proof_bytes, [root, nullifierHash, recipient, relayer, fee, refund])
-verifier.verify_snarkjs(proof_json, public_json)
-
-# emit the Solidity verifier — general over nPublic; two ABI styles
-sol = vk.to_solidity(style="snarkjs")               # canonical snarkjs ABI (default)
-sol = vk.to_solidity(style="bytes")                 # websnark/tornado `bytes` ABI (compat)
-
-# native mode — fully in-process from circom source (§8, §9)
-pk, vk = groth16py.setup_circom("circuit.circom", ["path/to/circomlib"])  # unsafe single-party (§8, §14)
-proof = groth16py.prove(pk, {"a": 3, "b": 4})       # witness computed in-process -> eth bytes (§6b)
-
-# or, without the circom compiler, prove from a precomputed .wtns witness:
-pk, vk = groth16py.setup("circuit.r1cs")
-proof = groth16py.prove_wtns(pk, "circuit.wtns")
-
-# production path — import a snarkjs ceremony .zkey and prove against it (§8):
-pk, vk = groth16py.import_zkey("circuit.zkey", "circuit.circom")   # verifies under the ceremony VK
-proof = groth16py.prove(pk, inputs)
+# 5. Emit a Solidity verifier for on-chain verification.
+with open("Verifier.sol", "w") as f:
+    f.write(vk.to_solidity())
 ```
+
+Other entry points for the common flows:
+
+```python
+# Verify existing snarkjs/websnark proofs — no circuit needed (compat mode):
+vk = groth16py.VerifyingKey.from_snarkjs_file("verification_key.json")
+groth16py.Verifier(vk).verify(proof_bytes, public_inputs)
+
+# Prove against a trusted-setup ceremony key (production path):
+pk, vk = groth16py.import_zkey("circuit.zkey", "circuit.circom")
+proof = groth16py.prove(pk, inputs)
+
+# Prove from a precomputed witness produced by any tool:
+proof = groth16py.prove_wtns(pk, "circuit.wtns")
+```
+
 
 ### Native proving: fully in-process, no external tools
 
@@ -75,10 +89,9 @@ proof = groth16py.prove(pk, inputs)
 
 1. **Compile** — `setup_circom` links circom's own compiler crates (GPL, git-pinned) to turn
    `.circom` into `.r1cs` (for setup) + `.wasm` (the witness calculator). circom is pure Rust
-   (LALRPOP only), so this needs no protoc/clang.
+   (LALRPOP only)..
 2. **Witness** — `prove(pk, inputs)` runs that `.wasm` under
-   [`wasmi`](https://github.com/wasmi-labs/wasmi), a pure-Rust WASM **interpreter** (no native
-   codegen, no wasmer), to compute the witness.
+   [`wasmi`](https://github.com/wasmi-labs/wasmi), a pure-Rust WASM **interpreter** to compute the witness.
 3. **Prove** — `ark-groth16` over the witness → the Ethereum `bytes` proof (§6b).
 
 Escape hatch: `prove_wtns(pk, wtns_path)` proves from a `.wtns` witness produced by any tool,
@@ -93,7 +106,7 @@ Build tiers:
   verify, `setup`, `prove_wtns`, and the Solidity emitter are pure arkworks, GPL-tooling-free,
   and build in seconds.
 
-Nothing uses wasmer; the witness runtime is a pure-Rust interpreter.
+
 
 ### Solidity verifier styles
 
@@ -103,8 +116,7 @@ BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
 - `style="snarkjs"` (default) — canonical `verifyProof(uint[2], uint[2][2], uint[2],
   uint[N])`, matching `snarkjs zkey export solidityverifier`. Use for fresh deployments.
 - `style="bytes"` — websnark/tornado `verifyProof(bytes, uint256[N])` decoding `uint256[8]`
-  with the §6b Fp2 word order. Use to match an already-deployed verifier of this shape;
-  rendering with the withdraw VK reproduces `tests/fixtures/Verifier.sol` exactly (§11.2).
+  with the Fp2 word order.
 
 Two modes (§2):
 
@@ -113,62 +125,6 @@ Two modes (§2):
 - **Native mode (one redeploy):** recompile with modern circom → setup → witness → prove →
   verify → emit `Verifier.sol`, entirely through this library.
 
-## Layout (§4)
-
-```
-Cargo.toml              # Rust core crate (cdylib + rlib)
-pyproject.toml          # maturin build backend, abi3
-src/
-  lib.rs                # PyO3 module definition
-  error.rs              # Result -> Python exception mapping (§10)
-  encoding.rs           # snarkjs/ethereum <-> arkworks conversions (§6)
-  vk.rs                 # VerifyingKey: import/export/serialize (§5)
-  verify.rs             # proof verification, WASM-free (§10)
-  r1cs.rs               # pure-Rust circom .r1cs reader + ConstraintSynthesizer (§9.1)
-  witness.rs            # .wtns witness reader, pure Rust (§9)
-  compile.rs            # in-process circom -> r1cs + wasm (circom crates, native) (§9.1)
-  wasm_witness.rs       # circom .wasm run under wasmi, pure Rust (native) (§9.1)
-  prove.rs              # proving via ark-groth16 (§9)
-  setup.rs              # setup from .r1cs/.circom + import_zkey (ceremony) (§8)
-  zkey.rs               # snarkjs .zkey (ceremony key) parser, native (§8)
-  circom_reduction.rs   # snarkjs QAP reduction for zkey proving, native (§8)
-  solidity.rs           # Solidity verifier emitter, 2 styles (§7)
-templates/
-  verifier_snarkjs.sol.tmpl   # canonical snarkjs ABI template (§7)
-  verifier_bytes.sol.tmpl     # websnark/tornado `bytes` ABI template (§7)
-python/groth16py/
-  __init__.py           # re-exports the compiled extension
-  _groth16py.pyi        # type stubs
-  py.typed
-tests/
-  fixtures/Verifier.sol # ground-truth verifier for the `bytes`-style repro test (§11.2)
-  ...                   # Rust + Python acceptance tests (§11)
-```
-
-### No wasmer — pure Rust
-
-Instead of `ark-circom`'s bundled wasmer runtime, the circom `.wasm` witness calculator runs
-under [`wasmi`](https://github.com/wasmi-labs/wasmi) — a pure-Rust WASM **interpreter** with
-no native codegen. Circuit compilation uses circom's own pure-Rust compiler crates. Nothing
-in the crate depends on wasmer, protoc, or clang, which removes the trickiest cross-platform
-wheel-packaging risk entirely.
-
-## Development
-
-Python tooling is [uv](https://docs.astral.sh/uv/)-based; the extension builds with maturin.
-No external build tools are needed (no protoc/clang/wasmer); a `maturin` build compiles the
-circom compiler crates from source (~1–2 min), while the Rust-only `cargo test` skips them.
-
-Common tasks are wrapped in the [`Makefile`](./Makefile):
-
-```sh
-make test          # Rust crypto core (default features, seconds)
-make test-native   # Rust tests incl. in-process circom + wasmi + zkey import
-make dev           # build the extension into a uv venv (maturin develop)
-make pytest        # Python test suite
-make docs          # Rust + Python API docs
-make wheel         # release abi3 wheel for this platform
-```
 
 ## Documentation
 
@@ -180,35 +136,31 @@ Both are built and uploaded as artifacts by the `docs` workflow. The crate is **
 crates.io / docs.rs**: the `native` feature depends on circom's compiler crates by git rev,
 which crates.io rejects — so docs are built from source here.
 
-## Packaging & CI
+## Potential improvements
 
-`abi3` wheels via `maturin` (CPython ≥ 3.9), for manylinux x86_64/aarch64, macOS
-x86_64/arm64, and Windows x64. Because the whole `native` path is pure Rust (no
-protoc/clang/wasmer), the circom crates just cross-compile; `pip install` needs no build
-tools. The circom crates are pinned by git rev for reproducibility.
+- **Faster witness generation.** `wasmi` is a pure-Rust *interpreter*, so witness generation
+  dominates large-circuit proving (~40 s for the 28k-constraint `withdraw` circuit in an
+  unoptimized dev build; much faster in a `--release` wheel). A JIT/AOT WASM backend or a
+  graph-based calculator would cut this — at the cost of heavier build deps. The interpreter is
+  the deliberate tradeoff for zero-tooling portability; `prove_wtns` with an externally-computed
+  witness is the escape hatch when latency matters.
+- **Compilation caching.** `setup_circom` / `import_zkey(circom=...)` recompile the circuit on
+  each call; caching the `.r1cs`/`.wasm` (or exposing a `compile()` that returns them) would
+  avoid the redundant work.
+- **More curves / proving systems.** BN254 Groth16 only, by design — BLS12-381, or
+  PLONK/Halo2, would be additive.
+- **Proof/VK interop formats.** Proofs are emitted as the Ethereum `bytes` blob; a
+  snarkjs-JSON proof + `publicSignals` export (and its inverse) would round out interop.
+- **Cross-platform wheels.** The manylinux/macOS/Windows matrix is written but only locally
+  validated — the circom crates building on **Windows** is the main unknown to confirm on real
+  CI.
+- **On-chain parity for native proofs.** The emitter + anvil parity is validated with a
+  websnark proof; deploying a freshly set-up verifier and checking a *native* proof on-chain
+  would close the loop.
+- **Ergonomics.** Richer input types (hex/decimal strings, not just ints), a fully-typed inputs
+  mapping in the stubs, and finer-grained error messages.
 
-Workflows (all **manual-only** — `workflow_dispatch`, trigger from the Actions tab):
-
-| Workflow | Does |
-|---|---|
-| `ci.yml` | `cargo test` (default + native), `pytest` per platform, anvil parity |
-| `wheels.yml` | build the abi3 wheel matrix + sdist; optional PyPI publish (`publish` input) |
-| `docs.yml` | build + upload the Rust and Python API docs |
-
-## Milestones (§15)
-
-1. **M1** — encoding + VK import (§5, §6)
-2. **M2** — verification, WASM-free (§10)
-3. **M3** — Solidity emitter (both styles); reproduce `tests/fixtures/Verifier.sol` (§7)
-4. **M4** — witness + prove, fully in-process (circom compiler + wasmi under `native`; `.wtns` reader default) (§9) ✓
-5. **M5** — setup: native single-party (`.r1cs`/`.circom`) **+ ceremony `.zkey` import** (§8) ✓
-6. **M6** — packaging: abi3 wheels + CI (§13)
-
-M1–M5 are validated end-to-end, including the **real tornado `withdraw` circuit** (ported to
-circom 2 in [`circuits/`](./circuits)): in-process compile → setup → wasmi witness → prove →
-verify, 28k constraints (§11.6).
-
-## Security (§14)
+## Security
 
 Native setup is **single-party, not a ceremony** — never use its output for mainnet value;
 import ceremony VKs for production. On-curve + correct-subgroup checks are enforced on all
