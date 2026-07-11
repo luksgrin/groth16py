@@ -8,6 +8,8 @@
 > 1. **General, not tornado-specific.** The library targets *arbitrary* BN254 Groth16 circuits. `nPublic`, the VK, the circuit inputs, and the emitted verifier are all parameterized; the withdraw circuit is only the driving example.
 > 2. **Pure Rust, no wasmer.** Witness generation uses `circom-witnesscalc` (iden3, graph-based) instead of `ark-circom` (which bundles a wasmer runtime). R1CS is read by our own pure-Rust parser (`r1cs.rs`). This makes §9.1 option 2 the default, not an upgrade.
 > 3. **uv for Python.** Local dev and CI use `uv` + virtual environments (§13).
+> 4. **arkworks 0.5.** The core is on arkworks 0.5 (was 0.4 in the draft), matching `circom-witnesscalc`'s `ark-bn254 0.5` so the dependency tree shares one `ark-bn254` instead of duplicating versions.
+> 5. **License: GPL-3.0.** In-process witness-graph building links the circom compiler (GPL-3.0), so the library is distributed under GPL-3.0 (was MIT/Apache in the draft). The emitted Solidity verifier templates keep their own MIT headers.
 
 ---
 

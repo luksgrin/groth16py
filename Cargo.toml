@@ -2,7 +2,8 @@
 name = "groth16py"
 version = "0.1.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+# GPL-3.0 to match the circom compiler crates linked for in-process witness graph building.
+license = "GPL-3.0"
 description = "arkworks-backed Python library for BN254 Groth16 (setup, witness, prove, verify, Solidity export)"
 repository = "https://github.com/luksgrin/groth16py"
 readme = "README.md"
@@ -26,15 +27,17 @@ native = ["dep:circom-witnesscalc"]
 pyo3 = { version = "0.22", features = ["abi3-py39", "num-bigint"] }
 
 # --- BN254 curve, fields, pairing (§4.1) ---
-ark-bn254 = "0.4"
-ark-ec = "0.4"
-ark-ff = "0.4"
-ark-serialize = "0.4"
-ark-relations = "0.4"
+# arkworks 0.5 — coherent with circom-witnesscalc (ark-bn254 0.5), so the tree shares one
+# ark-bn254 rather than duplicating 0.4 + 0.5.
+ark-bn254 = "0.5"
+ark-ec = "0.5"
+ark-ff = "0.5"
+ark-serialize = "0.5"
+ark-relations = "0.5"
 
 # --- Groth16 setup / prove / verify (§4.1) ---
 # ark-relations (above) provides the ConstraintSynthesizer used to feed r1cs + witness in.
-ark-groth16 = { version = "0.4", default-features = false }
+ark-groth16 = { version = "0.5", default-features = false }
 
 # --- Witness generation: PURE RUST, NO WASMER (§9.1) ---
 # circom-witnesscalc (iden3) is graph-based: it evaluates a precompiled circuit graph in

@@ -165,4 +165,7 @@ imported points. The proving RNG is seeded from a secure source, never a fixed s
 
 ## License
 
-MIT OR Apache-2.0.
+**GPL-3.0.** In-process witness generation links the circom compiler (GPL-3.0) to build the
+witness graph, so the whole library is distributed under GPL-3.0 — see [`LICENSE`](./LICENSE).
+The emitted Solidity verifier templates carry their own MIT headers (Christian Reitwiessner /
+OKIMS) and are independent outputs.
