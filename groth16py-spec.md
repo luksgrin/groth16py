@@ -4,6 +4,11 @@
 **Audience:** Engineer implementing the library (Rust + Python, no prior context on this repo assumed)
 **Driving use case:** Replace the Node-based proving/verification shim (`scripts/prove.js`) in `tornadopy` with a pip-installable, Node-free component that covers the full Groth16 lifecycle for the Tornado withdraw circuit.
 
+> **Implementation amendments (2026-07-11).** Three decisions refine this draft; the sections below are updated to match:
+> 1. **General, not tornado-specific.** The library targets *arbitrary* BN254 Groth16 circuits. `nPublic`, the VK, the circuit inputs, and the emitted verifier are all parameterized; the withdraw circuit is only the driving example.
+> 2. **Pure Rust, no wasmer.** Witness generation uses `circom-witnesscalc` (iden3, graph-based) instead of `ark-circom` (which bundles a wasmer runtime). R1CS is read by our own pure-Rust parser (`r1cs.rs`). This makes §9.1 option 2 the default, not an upgrade.
+> 3. **uv for Python.** Local dev and CI use `uv` + virtual environments (§13).
+
 ---
 
 ## 1. Purpose
@@ -96,9 +101,9 @@ groth16py/
 |---|---|---|
 | BN254 curve, fields `Fr`/`Fq`, pairing | `ark-bn254`, `ark-ec`, `ark-ff` | `alt_bn128`; matches EVM precompiles |
 | Groth16 setup / prove / verify | `ark-groth16` | `Groth16`, `PreparedVerifyingKey`, `prove`, `verify_proof` |
-| R1CS ingestion + witness generation | **`ark-circom`** (arkworks-rs/circom-compat) | reads circom-2 `.r1cs` + `.wasm`; **bundles a WASM runtime** (wasmer) to run circom's witness calculator |
-| Witness generation, WASM-free (optional) | `circom-witnesscalc` (iden3) | graph-based; alternative to the WASM runtime if we want zero WASM |
-| snarkjs ⇄ arkworks ⇄ Ethereum encoding | `ark-circom` `ethereum` module, `ark-serialize` | G1/G2 ⇄ `U256`, the Fp2 component swap |
+| Witness generation (**default, pure Rust, no wasmer**) | **`circom-witnesscalc`** (iden3) | graph-based; evaluates a precompiled circuit graph in pure Rust — **no WASM runtime**. Chosen over `ark-circom`, which bundles wasmer (amendment 2). |
+| R1CS ingestion | **`r1cs.rs`** (our pure-Rust parser) | parse circom's documented `.r1cs` binary format directly; file-format glue, not crypto (§1.1). Avoids pulling `ark-circom`/wasmer. |
+| snarkjs ⇄ arkworks ⇄ Ethereum encoding | **`encoding.rs`** (ours) + `ark-serialize` | G1/G2 ⇄ `U256`, the Fp2 component swap. `encoding.rs` is the sole source of truth (no `ark-circom` `ethereum` module). |
 | JSON parsing (snarkjs vk/proof) | `serde`, `serde_json` | |
 | Python bindings / packaging | `pyo3` (abi3), `maturin` | |
 | Solidity verifier text | **none — template substitution** | emit VK constants into the standard verifier template; **not** crypto, not reimplementation (§7) |
@@ -145,7 +150,12 @@ Prefer `ark-circom`'s `ethereum` conversions; keep `encoding.rs` as authoritativ
 
 ## 7. Solidity verifier generation
 
-Given a VK, emit a contract functionally identical to `contracts/Verifier.sol` — by **template substitution of the VK constants**, not by reimplementing anything.
+Given a VK, emit a verifier by **template substitution of the VK constants**, not by reimplementing anything. **General over any BN254 Groth16 VK**: `nPublic`, the IC length, and the constants are all parameterized (amendment 1). Two ABI styles (`vk.to_solidity(style=...)`):
+
+- **`style="snarkjs"` (default)** — canonical `verifyProof(uint[2] a, uint[2][2] b, uint[2] c, uint[<nPublic>] input)`, matching `snarkjs zkey export solidityverifier`. The general choice for fresh deployments (`templates/verifier_snarkjs.sol.tmpl`).
+- **`style="bytes"`** — websnark/tornado `verifyProof(bytes memory proof, uint256[<nPublic>] memory input)`, the shape `tests/fixtures/Verifier.sol` uses (`templates/verifier_bytes.sol.tmpl`). Rendering this with `nPublic=6` + the withdraw VK reproduces that file exactly (§11.2). Use it to match an already-deployed verifier of this shape.
+
+The `bytes`-style contract:
 
 - Interface: `verifyProof(bytes memory proof, uint256[<nPublic>] memory input) public view returns (bool)`.
 - Decode `proof` as `uint256[8]` → `A=G1(p0,p1)`, `B=G2([p2,p3],[p4,p5])`, `C=G1(p6,p7)` (§6b layout).
@@ -153,7 +163,7 @@ Given a VK, emit a contract functionally identical to `contracts/Verifier.sol` �
 - `vk_x = IC[0] + Σ input[i]·IC[i+1]`; pairing product `e(-A,B)·e(alfa1,beta2)·e(vk_x,gamma2)·e(C,delta2) == 1` via the `alt_bn128` precompiles, reusing the exact `Pairing` library layout in `contracts/Verifier.sol`.
 - Include the `SNARK_SCALAR_FIELD` input guard. Pragma configurable (repo uses `^0.8.29`).
 
-**Acceptance test (strong):** regenerate from `build/circuits/withdraw_verification_key.json` and match `contracts/Verifier.sol`'s embedded constant set exactly (sorted numeric literals — 31 constants). Deploy to anvil and confirm `verifyProof == true` for a known-good proof.
+**Acceptance test (strong):** regenerate the `bytes` style from `build/circuits/withdraw_verification_key.json` and match `tests/fixtures/Verifier.sol`'s embedded constant set exactly (sorted numeric literals — 31 constants). Deploy to anvil and confirm `verifyProof == true` for a known-good proof.
 
 ---
 
@@ -179,11 +189,17 @@ Both delegated to `ark-circom` + `ark-groth16` — no bespoke witness calculator
 
 `python-snarks` needs `wasmer` because witness generation means **executing circom's compiled witness calculator (a WASM program)**. Verification needs no witness, hence **no WASM** — the entire verifier/verification path (§6, §7, §10 `verify*`) is WASM-free.
 
-For the proving path, two crate-based options (no reimplementation either way):
-1. **`ark-circom` (default):** embeds a WASM runtime (wasmer *crate*) inside the Rust core. This **removes the Python `wasmer` dependency** and its alpha-version fragility — the runtime is bundled in the wheel. WASM still executes, but as an internal implementation detail.
-2. **`circom-witnesscalc` (optional, WASM-free):** iden3's graph-based witness calculator crate; eliminates WASM entirely if desired. Requires generating its graph artifact at build time.
+For the proving path (no reimplementation either way):
 
-Start with (1); (2) is a drop-in upgrade if a fully WASM-free wheel is wanted.
+**`circom-witnesscalc` (iden3) — the chosen default (amendment 2).** Graph-based: it
+evaluates a precompiled circuit **graph** in pure Rust, so **no WASM runtime and no wasmer**
+enter the crate at all. The graph artifact (a `.bin`) is produced at build time by
+circom-witnesscalc's `build-circuit` tool from the circom compiler output — analogous to the
+`.wasm`, but consumed by a pure-Rust evaluator. This keeps the whole wheel free of a native
+WASM backend, which also removes the trickiest cross-platform packaging risk (§13).
+
+`ark-circom` is **not used**: its witness calculator bundles wasmer, which the pure-Rust
+requirement rules out. (It was the original draft's default; superseded.)
 
 ### 9.2 Compatibility caveat (must stay explicit)
 
@@ -242,8 +258,9 @@ CI runs 1–5 without Node; 6 gated behind a modern-circom job.
 - `maturin` backend; **abi3** wheels for CPython ≥ 3.9 (match `pedersenpy`).
 - Wheels: manylinux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64. No Rust toolchain for `pip install`; sdist compiles as fallback.
 - Ship `py.typed` + `.pyi`.
-- CI: `cargo test`, `maturin develop` + `pytest` per platform; §11.1–5 in a Foundry+anvil job; §11.6 in a modern-circom job.
-- **WASM runtime note:** if using `ark-circom` (wasmer crate), confirm the wasmer backend builds on every wheel target (it uses a native compiler backend); pin the wasmer version and test the wheel matrix early — this is the most likely packaging snag.
+- **Python tooling: `uv` + virtual environments** (amendment 3). Local dev: `uv venv`, `uv pip install maturin pytest`, `uv run maturin develop`, `uv run pytest`.
+- CI: `cargo test`, then `uv`-managed `maturin develop` + `pytest` per platform; §11.1–5 in a Foundry+anvil job; §11.6 in a modern-circom job.
+- **No wasmer note (amendment 2):** because witness generation uses `circom-witnesscalc` (pure Rust) rather than a wasmer-backed calculator, there is no native WASM backend to port across wheel targets — the original draft's likeliest packaging snag is designed out. Pin `circom-witnesscalc` and confirm the graph-artifact build step in the modern-circom job.
 
 ---
 
@@ -268,8 +285,8 @@ M1–M3 deliver verifier construction + verification (no WASM, no redeploy). M4�
 ---
 
 ## 16. Open questions / risks
-- **`ark-circom` convention drift:** its `ethereum` conversions must match this repo's Fp2 swap/endianness exactly — verify empirically (§11.1) before depending on it; `encoding.rs` is the fallback and source of truth.
-- **wasmer wheel portability:** the WASM runtime's native backend is the likeliest cross-platform packaging problem (§13). Evaluate `circom-witnesscalc` (§9.1 option 2) early if the wheel matrix is painful.
+- **Encoding conventions:** `encoding.rs` owns the snarkjs/Ethereum ⇄ arkworks conversions outright (no `ark-circom`); the Fp2 swap/endianness must be pinned down by the §11.1 round-trips. `encoding.rs` is the sole source of truth.
+- **`circom-witnesscalc` graph pipeline:** confirm the crate's API/version and that its `build-circuit` graph-artifact step reproduces the witness the deployed setup expects; validate against a known-good proof early. (Pure Rust, so no wasmer wheel-portability problem — that draft risk is designed out, §13.)
 - **Legacy vs modern artifacts:** verify/verifier-export need only VK+proofs (convertible); witness/setup need a modern circom recompile of `withdraw.circom`. Confirm the recompiled circuit yields the same constraints (so the emitted verifier can match) or accept the one-time redeploy.
 - **`groth` vs `groth16` protocol string:** accept both on import; the BN254 Groth16 group elements are identical.
 - **Pairing sign/order:** match `contracts/Verifier.sol`'s negate-`A` and pairing ordering precisely in the emitter; diff against the deployed contract, don't assume.

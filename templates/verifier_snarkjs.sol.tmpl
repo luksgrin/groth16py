@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0
+//
+// Groth16 verifier, canonical snarkjs ABI — the general default for fresh deployments:
+//   verifyProof(uint[2] a, uint[2][2] b, uint[2] c, uint[N] input) returns (bool)
+//
+// This is the shape `snarkjs zkey export solidityverifier` emits. GENERAL over any BN254
+// Groth16 VK: `src/solidity.rs` parameterizes nPublic and injects the VK constants.
+//
+// NOTE (§6): snarkjs's own verifier takes G2 coordinates in (c1, c0) word order inside the
+// `b` argument — the same Fp2 swap documented in encoding.rs. Keep the emitter and the
+// bytes/eth encoders consistent.
+//
+// TODO(M3): finalize against a real `snarkjs zkey export solidityverifier` output and add a
+// byte-diff acceptance test, mirroring the exact-repro test for the bytes style (§11.2).
+// The structure below is the modern assembly-based Groth16Verifier; the {{...}} slots are
+// filled by src/solidity.rs.
+
+pragma solidity {{PRAGMA}};
+
+contract {{CONTRACT_NAME}} {
+    // Scalar field size
+    uint256 constant r    = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    // Base field size
+    uint256 constant q    = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
+
+    // Verification Key data (decimal uint256 literals, injected from the VK).
+{{VK_CONSTANTS}}
+
+    // Memory scratch layout and precompile addresses (6=add, 7=mul, 8=pairing) follow the
+    // snarkjs Groth16Verifier template.
+
+    function verifyProof(
+        uint[2] calldata _pA,
+        uint[2][2] calldata _pB,
+        uint[2] calldata _pC,
+        uint[{{N_PUBLIC}}] calldata _pubSignals
+    ) public view returns (bool) {
+        // TODO(M3): emit the snarkjs assembly body (checkField over _pubSignals, the
+        // g1_mulAccC linear combination over IC/{{VK_CONSTANTS}}, and the 4-pairing
+        // checkPairing), returning its boolean result. Must agree with `verifier.verify`
+        // and the on-chain parity tests (§11.4).
+        revert("template not rendered");
+    }
+}

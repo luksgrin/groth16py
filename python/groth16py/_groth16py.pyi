@@ -19,8 +19,13 @@ class VerifyingKey:
     @property
     def n_public(self) -> int: ...
     def to_solidity(
-        self, pragma: str = "^0.8.29", contract_name: str = "Verifier"
-    ) -> str: ...
+        self,
+        pragma: str = "^0.8.29",
+        contract_name: str = "Verifier",
+        style: str = "snarkjs",
+    ) -> str:
+        """Emit a Solidity verifier. `style` is "snarkjs" (canonical, default) or
+        "bytes" (websnark/tornado `verifyProof(bytes, uint256[N])`)."""
 
 class Verifier:
     """Prepared verifier over a `VerifyingKey` — WASM-free (§9.1, §10)."""
@@ -37,8 +42,11 @@ def setup(r1cs_path: str) -> tuple[ProvingKey, VerifyingKey]:
 
 def prove(
     pk: ProvingKey,
-    wasm_path: str,
-    r1cs_path: str,
+    graph_path: str,
     inputs: dict[str, object],
 ) -> bytes:
-    """Witness + prove; returns the Ethereum `bytes` proof blob (§6b, §9)."""
+    """Witness + prove; returns the Ethereum `bytes` proof blob (§6b, §9).
+
+    Witness generation is pure-Rust (circom-witnesscalc graph), no wasmer. The R1CS
+    matrices are carried inside `pk`, so only the circuit graph + inputs are needed.
+    """

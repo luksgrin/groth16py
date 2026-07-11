@@ -25,10 +25,17 @@ ark-relations = "0.4"
 
 # --- Groth16 setup / prove / verify (§4.1) ---
 ark-groth16 = { version = "0.4", default-features = false }
+ark-relations = "0.4"   # ConstraintSynthesizer to feed r1cs + witness into ark-groth16
 
-# --- R1CS ingestion + witness generation (§4.1) ---
-# Pulls in a bundled WASM runtime (wasmer crate) to run circom's witness calculator (§9.1 option 1).
-ark-circom = "0.1"
+# --- Witness generation: PURE RUST, NO WASMER (§9.1) ---
+# circom-witnesscalc (iden3) is graph-based: it evaluates a precompiled circuit graph in
+# pure Rust — no wasmer, no bundled WASM runtime. We deliberately do NOT use `ark-circom`
+# (its witness calculator embeds wasmer). Version to be confirmed against crates.io (§16).
+circom-witnesscalc = "0.2"
+
+# R1CS ingestion is done in `src/r1cs.rs` by parsing circom's documented `.r1cs` binary
+# format directly (file-format glue, not crypto — §1.1). No extra crate needed beyond the
+# arkworks field/serialize deps above.
 
 # --- JSON parsing (snarkjs vk/proof) (§4.1) ---
 serde = { version = "1", features = ["derive"] }

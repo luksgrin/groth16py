@@ -8,7 +8,8 @@
 //!   - [`encoding`] — snarkjs / Ethereum <-> arkworks conversions (§6)
 //!   - [`vk`]       — VerifyingKey import/export/serialize (§5)
 //!   - [`verify`]   — proof verification, WASM-free (§10)
-//!   - [`witness`]  — witness generation via `ark-circom` (§9)
+//!   - [`r1cs`]     — pure-Rust circom `.r1cs` reader, no wasmer (§9.1)
+//!   - [`witness`]  — witness generation via `circom-witnesscalc`, pure Rust (§9)
 //!   - [`prove`]    — proving via `ark-groth16` (§9)
 //!   - [`setup`]    — local single-party setup / ceremony import (§8)
 //!   - [`solidity`] — Solidity verifier emitter (§7)
@@ -18,6 +19,7 @@ use pyo3::prelude::*;
 pub mod encoding;
 pub mod error;
 pub mod prove;
+pub mod r1cs;
 pub mod setup;
 pub mod solidity;
 pub mod verify;

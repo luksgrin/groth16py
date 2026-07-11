@@ -27,7 +27,14 @@ def test_module_surface():
 
 @pytest.mark.skip(reason="scaffold: implement at M1/M3 (§11.2)")
 def test_vk_import_reproduces_verifier_sol():
-    """§11.2 — from_snarkjs_file -> to_solidity reproduces the 31 constants of Verifier.sol."""
+    """§11.2 — from_snarkjs_file -> to_solidity(style="bytes") reproduces
+    tests/fixtures/Verifier.sol exactly (31 constants, nPublic=6)."""
+
+
+@pytest.mark.skip(reason="scaffold: implement at M3 (§7)")
+def test_to_solidity_styles():
+    """§7 — both "snarkjs" (default) and "bytes" styles render a valid verifier;
+    an unknown style raises."""
 
 
 @pytest.mark.skip(reason="scaffold: implement at M2 (§11.3)")

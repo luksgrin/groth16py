@@ -8,8 +8,10 @@
 //!                        (the swap `scripts/prove.js` / `proof.py` rely on).
 //!   (c) arkworks       — `Fq2::new(c0, c1)`, i.e. `(c0, c1)` — matches snarkjs JSON.
 //!
-//! Prefer `ark-circom`'s `ethereum` conversions; this module is the authoritative
-//! fallback and documentation (§16).
+//! This module is the **sole source of truth** for these conversions. (The spec's §6 named
+//! `ark-circom`'s `ethereum` helpers as a shortcut, but that crate is dropped for the
+//! pure-Rust / no-wasmer requirement, so we own the conversions outright — validated by the
+//! §11.1 round-trip tests.)
 
 use ark_bn254::{Fq, Fq2, Fr, G1Affine, G2Affine};
 

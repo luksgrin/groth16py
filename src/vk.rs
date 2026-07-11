@@ -50,9 +50,14 @@ impl VerifyingKey {
     }
 
     /// Emit a Solidity verifier contract from this VK (§7, §10).
-    #[pyo3(signature = (pragma = "^0.8.29", contract_name = "Verifier"))]
-    pub fn to_solidity(&self, pragma: &str, contract_name: &str) -> PyResult<String> {
-        Ok(crate::solidity::render(self, pragma, contract_name)?)
+    ///
+    /// `style` selects the ABI: `"snarkjs"` (default, canonical
+    /// `verifyProof(uint[2], uint[2][2], uint[2], uint[N])`) or `"bytes"` (websnark/tornado
+    /// `verifyProof(bytes, uint256[N])`, for compat with an already-deployed verifier).
+    #[pyo3(signature = (pragma = "^0.8.29", contract_name = "Verifier", style = "snarkjs"))]
+    pub fn to_solidity(&self, pragma: &str, contract_name: &str, style: &str) -> PyResult<String> {
+        let style = crate::solidity::Style::parse(style)?;
+        Ok(crate::solidity::render(self, pragma, contract_name, style)?)
     }
 }
 

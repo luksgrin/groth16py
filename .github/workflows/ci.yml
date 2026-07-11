@@ -19,7 +19,7 @@ jobs:
       - run: cargo test --all --verbose
 
   python:
-    name: maturin + pytest
+    name: maturin + pytest (uv)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,11 +28,11 @@ jobs:
         python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: pip install maturin pytest
-      - run: maturin develop
-      - run: pytest -v
+      # uv-managed venv; no Node, no wasmer.
+      - run: uv venv --python ${{ matrix.python-version }}
+      - run: uv pip install maturin pytest
+      - run: uv run maturin develop
+      - run: uv run pytest -v

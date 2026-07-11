@@ -1,8 +1,11 @@
 # groth16py
 
-An [arkworks](https://arkworks.rs)-backed Python library for the **BN254 Groth16**
-lifecycle — setup, witness generation, prove, verify, and Solidity verifier export —
-with **no Node.js**.
+A **general**, [arkworks](https://arkworks.rs)-backed Python library for the **BN254
+Groth16** lifecycle — setup, witness generation, prove, verify, and Solidity verifier
+export — with **no Node.js** and **no WASM runtime (pure Rust)**.
+
+Not tied to any one circuit: the number of public inputs, the VK, and the circuit inputs
+are all general. The tornado `withdraw` circuit is just the driving example.
 
 `pip install groth16py`: `abi3` wheels, no Rust toolchain at install time. Sits alongside
 [`pedersenpy`](https://github.com/luksgrin/pedersen-py) in the `<primitive>py` family.
@@ -35,13 +38,25 @@ verifier = groth16py.Verifier(vk)
 verifier.verify(proof_bytes, [root, nullifierHash, recipient, relayer, fee, refund])
 verifier.verify_snarkjs(proof_json, public_json)
 
-# emit the Solidity verifier
-sol = vk.to_solidity(pragma="^0.8.29", contract_name="Verifier")
+# emit the Solidity verifier — general over nPublic; two ABI styles
+sol = vk.to_solidity(style="snarkjs")               # canonical snarkjs ABI (default)
+sol = vk.to_solidity(style="bytes")                 # websnark/tornado `bytes` ABI (compat)
 
-# native mode (modern .r1cs/.wasm): setup / prove
-pk, vk = groth16py.setup("withdraw.r1cs")          # unsafe single-party — labelled (§8, §14)
-proof = groth16py.prove(pk, "withdraw.wasm", "withdraw.r1cs", inputs)  # -> eth bytes
+# native mode (modern .r1cs + circom-witnesscalc graph): setup / prove
+pk, vk = groth16py.setup("circuit.r1cs")            # unsafe single-party — labelled (§8, §14)
+proof = groth16py.prove(pk, "circuit_graph.bin", inputs)   # pure-Rust witness -> eth bytes
 ```
+
+### Solidity verifier styles
+
+The emitter is a **template substitution**, not a reimplementation, and is general over any
+BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
+
+- `style="snarkjs"` (default) — canonical `verifyProof(uint[2], uint[2][2], uint[2],
+  uint[N])`, matching `snarkjs zkey export solidityverifier`. Use for fresh deployments.
+- `style="bytes"` — websnark/tornado `verifyProof(bytes, uint256[N])` decoding `uint256[8]`
+  with the §6b Fp2 word order. Use to match an already-deployed verifier of this shape;
+  rendering with the withdraw VK reproduces `tests/fixtures/Verifier.sol` exactly (§11.2).
 
 Two modes (§2):
 
@@ -61,33 +76,50 @@ src/
   encoding.rs           # snarkjs/ethereum <-> arkworks conversions (§6)
   vk.rs                 # VerifyingKey: import/export/serialize (§5)
   verify.rs             # proof verification, WASM-free (§10)
-  witness.rs            # witness generation via ark-circom (§9)
+  r1cs.rs               # pure-Rust circom .r1cs reader, no wasmer (§9.1)
+  witness.rs            # witness generation via circom-witnesscalc, pure Rust (§9)
   prove.rs              # proving via ark-groth16 (§9)
   setup.rs              # local setup / ceremony import (§8)
-  solidity.rs           # Solidity verifier emitter (§7)
+  solidity.rs           # Solidity verifier emitter, 2 styles (§7)
 templates/
-  verifier.sol.tmpl     # Solidity verifier template (§7)
+  verifier_snarkjs.sol.tmpl   # canonical snarkjs ABI template (§7)
+  verifier_bytes.sol.tmpl     # websnark/tornado `bytes` ABI template (§7)
 python/groth16py/
   __init__.py           # re-exports the compiled extension
   _groth16py.pyi        # type stubs
   py.typed
-tests/                  # Rust + Python acceptance tests (§11)
+tests/
+  fixtures/Verifier.sol # ground-truth verifier for the `bytes`-style repro test (§11.2)
+  ...                   # Rust + Python acceptance tests (§11)
 ```
+
+### No wasmer — pure Rust
+
+Witness generation is the only place WASM would enter (§9.1). Instead of `ark-circom`'s
+bundled wasmer runtime, we use **`circom-witnesscalc`** (iden3), which evaluates a
+precompiled circuit **graph** in pure Rust. The `.r1cs` is read by our own binary-format
+parser (`r1cs.rs`). Nothing in the crate depends on wasmer, which also removes the
+trickiest cross-platform wheel-packaging risk.
 
 ## Development
 
+Python tooling is [uv](https://docs.astral.sh/uv/)-based; the extension builds with maturin.
+
 ```sh
-cargo test                 # Rust unit / encoding round-trip tests (§11.1)
-maturin develop            # build + install the extension into the active venv
-pytest                     # Python acceptance tests (§11)
+cargo test                       # Rust unit / encoding round-trip tests (§11.1)
+
+uv venv                          # create .venv
+uv pip install maturin pytest    # install build + test tooling into it
+uv run maturin develop           # build the extension into .venv
+uv run pytest                    # Python acceptance tests (§11)
 ```
 
 ## Milestones (§15)
 
 1. **M1** — encoding + VK import (§5, §6)
 2. **M2** — verification, WASM-free (§10)
-3. **M3** — Solidity emitter; reproduce `contracts/Verifier.sol` (§7)
-4. **M4** — witness + prove via `ark-circom` (§9)
+3. **M3** — Solidity emitter (both styles); reproduce `tests/fixtures/Verifier.sol` (§7)
+4. **M4** — witness + prove, pure Rust via `circom-witnesscalc` (§9)
 5. **M5** — setup: single-party + ceremony import (§8)
 6. **M6** — packaging: abi3 wheels + CI (§13)
 
