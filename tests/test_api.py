@@ -75,8 +75,36 @@ def test_field_bound_raises():
 def test_wrong_input_count_raises():
     verifier = groth16py.Verifier(_vk())
     proof, inputs = _proof()
-    with pytest.raises(Exception):
+    with pytest.raises(groth16py.VerificationError):
         verifier.verify(proof, inputs[:-1])
+
+
+def test_field_bound_error_type():
+    """Field-bound rejection surfaces the typed EncodingError."""
+    verifier = groth16py.Verifier(_vk())
+    proof, inputs = _proof()
+    inputs[0] = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+    with pytest.raises(groth16py.EncodingError):
+        verifier.verify(proof, inputs)
+
+
+def test_verify_snarkjs():
+    """§10 — verify a proof in snarkjs JSON layout (pi_a/pi_b/pi_c + public array)."""
+    verifier = groth16py.Verifier(_vk())
+    proof, public = _proof()
+    w = [int.from_bytes(proof[i * 32 : (i + 1) * 32], "big") for i in range(8)]
+    # snarkjs G2 is (c0, c1); the eth bytes are (c1, c0) — swap back (§6).
+    proof_json = json.dumps(
+        {
+            "pi_a": [str(w[0]), str(w[1]), "1"],
+            "pi_b": [[str(w[3]), str(w[2])], [str(w[5]), str(w[4])], ["1", "0"]],
+            "pi_c": [str(w[6]), str(w[7]), "1"],
+            "protocol": "groth16",
+        }
+    )
+    assert verifier.verify_snarkjs(proof_json, json.dumps([str(x) for x in public])) is True
+    tampered = json.dumps([str(public[0] + 1)] + [str(x) for x in public[1:]])
+    assert verifier.verify_snarkjs(proof_json, tampered) is False
 
 
 def _constants(sol: str) -> list[str]:
@@ -168,6 +196,10 @@ def test_native_circom_end_to_end():
     verifier = groth16py.Verifier(vk)
     assert verifier.verify(proof, [12]) is True  # c = 3 * 4
     assert verifier.verify(proof, [13]) is False
+
+    # A missing input signal must error, not silently compute it as 0.
+    with pytest.raises(groth16py.WitnessError):
+        groth16py.prove(pk, {"a": 3})
 
 
 def test_to_solidity_styles():

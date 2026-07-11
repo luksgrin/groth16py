@@ -30,7 +30,8 @@ struct Wtns {
     store: Store<()>,
     init: TypedFunc<i32, ()>,
     get_field_len: TypedFunc<(), i32>,
-    get_input_size: TypedFunc<(i32, i32), i32>,
+    get_input_size: TypedFunc<(), i32>,
+    get_input_signal_size: TypedFunc<(i32, i32), i32>,
     set_input: TypedFunc<(i32, i32, i32), ()>,
     write_shared: TypedFunc<(i32, i32), ()>,
     read_shared: TypedFunc<i32, i32>,
@@ -80,7 +81,8 @@ impl Wtns {
         Ok(Wtns {
             init: export!(instance, store, "init"),
             get_field_len: export!(instance, store, "getFieldNumLen32"),
-            get_input_size: export!(instance, store, "getInputSignalSize"),
+            get_input_size: export!(instance, store, "getInputSize"),
+            get_input_signal_size: export!(instance, store, "getInputSignalSize"),
             set_input: export!(instance, store, "setInputSignal"),
             write_shared: export!(instance, store, "writeSharedRWMemory"),
             read_shared: export!(instance, store, "readSharedRWMemory"),
@@ -111,13 +113,15 @@ pub fn generate(wasm: &[u8], inputs: &Inputs) -> Result<Vec<Fr>> {
     let n32 = w.call(&get_field_len, (), "getFieldNumLen32")? as usize;
 
     // Load inputs: for each value, write its n32 little-endian words to shared memory, then
-    // announce it with setInputSignal(hMSB, hLSB, position).
+    // announce it with setInputSignal(hMSB, hLSB, position). Track the total set so we can
+    // reject missing input signals (circom's own calculator does the same check).
+    let mut total_set = 0usize;
     for (name, values) in inputs {
         let h = fnv1a(name);
         let (h_msb, h_lsb) = ((h >> 32) as u32 as i32, (h & 0xffff_ffff) as u32 as i32);
 
-        let get_input_size = w.get_input_size;
-        let size = w.call(&get_input_size, (h_msb, h_lsb), "getInputSignalSize")?;
+        let get_input_signal_size = w.get_input_signal_size;
+        let size = w.call(&get_input_signal_size, (h_msb, h_lsb), "getInputSignalSize")?;
         if size < 0 {
             return Err(Error::Witness(format!("unknown input signal `{name}`")));
         }
@@ -136,6 +140,16 @@ pub fn generate(wasm: &[u8], inputs: &Inputs) -> Result<Vec<Fr>> {
             }
             w.call(&set_input, (h_msb, h_lsb, i as i32), "setInputSignal")?;
         }
+        total_set += values.len();
+    }
+
+    // All declared input signals must have been provided.
+    let get_input_size = w.get_input_size;
+    let expected = w.call(&get_input_size, (), "getInputSize")? as usize;
+    if total_set != expected {
+        return Err(Error::Witness(format!(
+            "incomplete inputs: circuit expects {expected} input signal values, {total_set} provided (a required input signal is missing)"
+        )));
     }
 
     // Read out the witness.
