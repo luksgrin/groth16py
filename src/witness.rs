@@ -108,10 +108,10 @@ pub fn witness_from_graph(graph_path: &str, inputs_json: &str) -> Result<Vec<Fr>
 /// circom-witnesscalc expects (decimal strings). Requires the `native` feature.
 #[cfg(feature = "native")]
 pub fn pydict_to_inputs_json(inputs: &pyo3::Bound<'_, pyo3::types::PyDict>) -> Result<String> {
-    use pyo3::types::PyAnyMethods;
+    use pyo3::types::{PyAnyMethods, PyDictMethods};
 
     fn to_json(v: &pyo3::Bound<'_, pyo3::PyAny>) -> Result<serde_json::Value> {
-        use pyo3::types::{PyListMethods, PyAnyMethods};
+        use pyo3::types::{PyAnyMethods, PyListMethods};
         if let Ok(list) = v.downcast::<pyo3::types::PyList>() {
             let mut arr = Vec::with_capacity(list.len());
             for item in list.iter() {

@@ -54,5 +54,5 @@ def prove(
     """Generate the witness in-process from a circom-witnesscalc graph + inputs, then prove;
     returns the Ethereum `bytes` proof blob (§6b, §9). Pure Rust (graph-based), no wasmer.
 
-    Only present when the extension is built with the `native` feature (which links
-    circom-witnesscalc and needs `protoc` at build time)."""
+    Bundled in the published wheels (the `native` feature). Absent only from a bespoke build
+    made without that feature (e.g. a protoc-free source build)."""

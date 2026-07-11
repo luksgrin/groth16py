@@ -25,7 +25,11 @@ Repository = "https://github.com/luksgrin/groth16py"
 
 [tool.maturin]
 # abi3 wheels for CPython >= 3.9, matching pedersenpy (§13).
-features = ["pyo3/extension-module"]
+# `native` bundles in-process witness generation (pure-Rust circom-witnesscalc) into the
+# wheel — so `prove(pk, graph, inputs)` works out of the box. Building from source therefore
+# needs `protoc` (see README); prebuilt wheels need nothing. `cargo test` uses the default
+# (no-native) features and stays protoc-free for the crypto core.
+features = ["pyo3/extension-module", "native"]
 python-source = "python"
 module-name = "groth16py._groth16py"
 strip = true

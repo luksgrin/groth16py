@@ -31,6 +31,10 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # protoc: the `native` feature bundles in-process witness gen (circom-witnesscalc).
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
       # uv-managed venv; no Node, no wasmer.
       - run: uv venv --python ${{ matrix.python-version }}
       - run: uv pip install maturin pytest
@@ -46,6 +50,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: foundry-rs/foundry-toolchain@v1
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
       # §11.2 + §11.4: emit both verifier styles from the library, deploy to anvil, and
       # confirm verifyProof agrees (genuine -> true, tampered -> false).
       - run: uv venv && uv pip install maturin && uv run maturin develop

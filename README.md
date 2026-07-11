@@ -53,21 +53,30 @@ proof = groth16py.prove_wtns(pk, "circuit.wtns")    # -> eth bytes (§6b)
 proof = groth16py.prove(pk, "circuit_graph.bin", inputs)
 ```
 
-### Native proving: two build tiers
+### Native proving & in-process witness generation
 
-Witness generation is the only place a heavier toolchain would enter (§9.1), so it is
-opt-in:
+Witness generation is built into the library and runs **in-process, pure Rust, no wasmer**:
+`prove(pk, graph, inputs)` evaluates a `circom-witnesscalc` **graph** to compute the witness,
+then proves. The graph is a per-circuit build artifact (like `.wasm`/`.r1cs`), produced once
+by the pure-Rust `build-circuit` CLI — that tool embeds the circom compiler, so it can only
+ever be a build-time tool, never a library dependency.
 
-- **Default build** — `setup` (reads a circom `.r1cs`), `prove_wtns` (reads a `.wtns`
-  witness produced by any tool), verify, and the Solidity emitter. Pure arkworks; no
-  `protoc`, no wasmer, no circom-witnesscalc.
-- **`native` feature** — adds `prove(pk, graph, inputs)`, which evaluates a
-  `circom-witnesscalc` graph **in pure Rust** (no wasmer) to compute the witness in-process.
-  Linking circom-witnesscalc needs `protoc` at build time. Build it with
-  `maturin develop --features native` (or `cargo build --features native`).
+Two entry points:
 
-Either way the witness path is wasmer-free; the tiers only differ in whether witness
-generation happens in-process or as a prior CLI step.
+- `prove(pk, graph_path, inputs)` — in-process witness gen from a circom-witnesscalc graph.
+- `prove_wtns(pk, wtns_path)` — prove from a precomputed `.wtns` witness (from any tool),
+  when you'd rather generate the witness as a separate step.
+
+Build tiers:
+
+- **Wheels / `maturin`** bundle in-process `prove` (the `native` feature), so `pip install`
+  users get it with **no build tools**. Building the wheel **from source** needs `protoc`
+  (circom-witnesscalc serializes its graph with protobuf).
+- **`cargo test` / the Rust crypto core** use the default (no-native) features and need
+  **no protoc** — encoding, verify, setup, `prove_wtns`, and the Solidity emitter are all
+  pure arkworks.
+
+Nothing here uses wasmer; witness generation is graph-based pure Rust either way.
 
 ### Solidity verifier styles
 
@@ -126,13 +135,16 @@ trickiest cross-platform wheel-packaging risk.
 ## Development
 
 Python tooling is [uv](https://docs.astral.sh/uv/)-based; the extension builds with maturin.
+Because the wheel bundles in-process witness generation, `maturin` builds need `protoc`
+(`brew install protobuf` / `apt install protobuf-compiler`). The Rust-only `cargo test`
+does not.
 
 ```sh
-cargo test                       # Rust unit / encoding round-trip tests (§11.1)
+cargo test                       # Rust core (encoding, verify, setup, prove, emitter) — no protoc
 
 uv venv                          # create .venv
 uv pip install maturin pytest    # install build + test tooling into it
-uv run maturin develop           # build the extension into .venv
+uv run maturin develop           # build the extension (native, in-process prove) into .venv
 uv run pytest                    # Python acceptance tests (§11)
 ```
 

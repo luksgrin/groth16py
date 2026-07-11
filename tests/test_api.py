@@ -151,6 +151,26 @@ def test_native_setup_prove_verify(tmp_path):
     assert verifier.verify(proof, [13]) is False
 
 
+@pytest.mark.skipif(
+    not hasattr(groth16py, "prove"),
+    reason="in-process witness gen needs the `native` feature (circom-witnesscalc)",
+)
+def test_native_prove_from_graph(tmp_path):
+    """M4 native path: prove(pk, graph, inputs) generates the witness IN-PROCESS from a
+    circom-witnesscalc graph (pure Rust, no wasmer), and it verifies."""
+    r1cs = tmp_path / "mul.r1cs"
+    r1cs.write_bytes(_mul_r1cs())  # matches mul.circom wire order: [1, c, a, b]
+
+    pk, vk = groth16py.setup(str(r1cs))
+    graph = str(FIXTURES / "mul_graph.bin")
+    proof = groth16py.prove(pk, graph, {"a": 3, "b": 4})
+    assert len(proof) == 8 * 32
+
+    verifier = groth16py.Verifier(vk)
+    assert verifier.verify(proof, [12]) is True  # 3 * 4
+    assert verifier.verify(proof, [13]) is False
+
+
 def test_to_solidity_styles():
     """§7 — both "snarkjs" (default) and "bytes" render; unknown style raises."""
     vk = _vk()
