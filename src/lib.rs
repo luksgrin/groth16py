@@ -16,6 +16,8 @@
 
 use pyo3::prelude::*;
 
+#[cfg(feature = "native")]
+pub mod compile;
 pub mod encoding;
 pub mod error;
 pub mod prove;
@@ -24,6 +26,8 @@ pub mod setup;
 pub mod solidity;
 pub mod verify;
 pub mod vk;
+#[cfg(feature = "native")]
+pub mod wasm_witness;
 pub mod witness;
 
 /// The compiled extension module, imported by `python/groth16py/__init__.py` as
@@ -38,10 +42,13 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // --- module-level functions (§10) ---
     m.add_function(wrap_pyfunction!(setup::setup, m)?)?;
     m.add_function(wrap_pyfunction!(prove::prove_wtns, m)?)?;
-    // In-process witness generation + prove needs the pure-Rust circom-witnesscalc graph
-    // path, which builds only under the `native` feature (§9.1).
+    // In-process circom compile + wasmi witness generation build only under the `native`
+    // feature (§9.1): setup straight from .circom, and prove(pk, inputs).
     #[cfg(feature = "native")]
-    m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
+    {
+        m.add_function(wrap_pyfunction!(setup::setup_circom, m)?)?;
+        m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
+    }
 
     // --- exception types (§10) ---
     error::register_exceptions(py, m)?;

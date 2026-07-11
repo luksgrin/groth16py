@@ -41,18 +41,25 @@ def setup(r1cs_path: str) -> tuple[ProvingKey, VerifyingKey]:
     """Native single-party setup from a circom `.r1cs` — UNSAFE for production funds
     (§8, §14). Pure Rust, no wasmer."""
 
+def setup_circom(
+    circom_path: str, link_libraries: list[str] = ...
+) -> tuple[ProvingKey, VerifyingKey]:
+    """Compile a `.circom` source in-process (circom compiler crates) to `.r1cs` + `.wasm`,
+    then run single-party setup. The returned `ProvingKey` carries the `.wasm`, so
+    `prove(pk, inputs)` needs nothing else. `link_libraries` are `-l` include dirs (e.g.
+    circomlib). UNSAFE for production funds (§8, §14).
+
+    Only present in a `native`-feature build (bundled in the published wheels)."""
+
 def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
     """Prove from a precomputed `.wtns` witness (snarkjs/circom format); returns the
     Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.
     Always available."""
 
-def prove(
-    pk: ProvingKey,
-    graph_path: str,
-    inputs: dict[str, object],
-) -> bytes:
-    """Generate the witness in-process from a circom-witnesscalc graph + inputs, then prove;
-    returns the Ethereum `bytes` proof blob (§6b, §9). Pure Rust (graph-based), no wasmer.
+def prove(pk: ProvingKey, inputs: dict[str, object]) -> bytes:
+    """Generate the witness in-process by running the circuit's `.wasm` under wasmi (pure
+    Rust, no wasmer), then prove; returns the Ethereum `bytes` proof blob (§6b, §9).
+    `inputs` maps each circom input signal to an int or a (possibly nested) list of ints.
+    Requires a `ProvingKey` from `setup_circom`.
 
-    Bundled in the published wheels (the `native` feature). Absent only from a bespoke build
-    made without that feature (e.g. a protoc-free source build)."""
+    Only present in a `native`-feature build (bundled in the published wheels)."""

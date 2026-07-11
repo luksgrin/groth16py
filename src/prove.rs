@@ -43,22 +43,64 @@ pub fn prove_wtns<'py>(py: Python<'py>, pk: &ProvingKey, wtns_path: &str) -> PyR
     Ok(PyBytes::new_bound(py, &bytes))
 }
 
-/// Generate a witness in-process (pure-Rust circom-witnesscalc graph, §9.1) and prove,
-/// returning the Ethereum `bytes` blob (§6b). Requires the `native` feature.
+/// Generate the witness in-process by running the circuit's `.wasm` under wasmi (§9.1), then
+/// prove — returning the Ethereum `bytes` blob (§6b). Requires the `native` feature and a
+/// `ProvingKey` from `setup_circom` (which carries the `.wasm`).
+///
+/// `inputs` maps each circom input signal to an int or a (possibly nested) list of ints.
 ///
 /// ```python
-/// proof: bytes = groth16py.prove(pk, graph_path, inputs)
+/// pk, vk = groth16py.setup_circom("circuit.circom")
+/// proof: bytes = groth16py.prove(pk, {"a": 3, "b": 4})
 /// ```
 #[cfg(feature = "native")]
 #[pyfunction]
 pub fn prove<'py>(
     py: Python<'py>,
     pk: &ProvingKey,
-    graph_path: &str,
     inputs: &Bound<'_, pyo3::types::PyDict>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let inputs_json = crate::witness::pydict_to_inputs_json(inputs)?;
-    let witness = crate::witness::witness_from_graph(graph_path, &inputs_json)?;
-    let bytes = py.allow_threads(|| prove_with_witness(pk, witness))?;
+    let wasm = pk.wasm.as_ref().ok_or_else(|| {
+        crate::error::Error::Witness(
+            "this ProvingKey has no witness calculator; use setup_circom(...) to enable prove(pk, inputs), or prove_wtns(pk, wtns_path)".into(),
+        )
+    })?;
+    let flat = pydict_to_inputs(inputs)?;
+    let bytes = py.allow_threads(|| -> crate::error::Result<Vec<u8>> {
+        let witness = crate::wasm_witness::generate(wasm, &flat)?;
+        prove_with_witness(pk, witness)
+    })?;
     Ok(PyBytes::new_bound(py, &bytes))
+}
+
+/// Flatten a Python input dict `{signal: int | [int, ...] | [[...], ...]}` into
+/// `[(name, [values...])]` in row-major order — the shape the witness calculator wants.
+#[cfg(feature = "native")]
+fn pydict_to_inputs(inputs: &Bound<'_, pyo3::types::PyDict>) -> PyResult<crate::wasm_witness::Inputs> {
+    use pyo3::types::{PyAnyMethods, PyDictMethods, PyListMethods};
+
+    fn flatten(v: &Bound<'_, pyo3::PyAny>, out: &mut Vec<num_bigint::BigUint>) -> PyResult<()> {
+        if let Ok(list) = v.downcast::<pyo3::types::PyList>() {
+            for item in list.iter() {
+                flatten(&item, out)?;
+            }
+            Ok(())
+        } else {
+            out.push(v.extract::<num_bigint::BigUint>().map_err(|_| {
+                crate::error::Error::Witness(format!("input values must be non-negative ints, got {v:?}"))
+            })?);
+            Ok(())
+        }
+    }
+
+    let mut flat = Vec::with_capacity(inputs.len());
+    for (k, val) in inputs.iter() {
+        let name: String = k
+            .extract()
+            .map_err(|_| crate::error::Error::Witness("input keys must be strings".into()))?;
+        let mut values = Vec::new();
+        flatten(&val, &mut values)?;
+        flat.push((name, values));
+    }
+    Ok(flat)
 }

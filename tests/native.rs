@@ -169,6 +169,38 @@ fn wrong_witness_length_errors() {
     assert!(prove_with_witness(&pk, vec![Fr::from(1u64)]).is_err());
 }
 
+/// Full in-process pipeline (§11.6): circom source -> compile (r1cs + wasm) -> setup ->
+/// wasmi witness -> prove -> verify. No external tools (circom compiler + wasmi are linked).
+#[cfg(feature = "native")]
+#[test]
+fn circom_in_process_end_to_end() {
+    use groth16py::compile::compile;
+    use groth16py::r1cs::parse_r1cs;
+    use groth16py::wasm_witness::generate;
+
+    let compiled = compile("tests/fixtures/mul.circom", vec![]).expect("compile circom");
+    let r1cs = parse_r1cs(&compiled.r1cs).expect("parse r1cs");
+    assert_eq!(r1cs.num_public, 1); // output c
+
+    let (pk, vk) = setup_from_r1cs(r1cs).expect("setup");
+
+    // Witness from the circom .wasm, run under wasmi (pure Rust).
+    let inputs = vec![
+        ("a".to_string(), vec![3u32.into()]),
+        ("b".to_string(), vec![4u32.into()]),
+    ];
+    let witness = generate(&compiled.wasm, &inputs).expect("wasmi witness");
+    let proof_bytes = prove_with_witness(&pk, witness).expect("prove");
+
+    let pvk = prepare(&vk);
+    let (a, b, c) = proof_from_eth_bytes(&proof_bytes).unwrap();
+    assert!(
+        verify_core(&pvk, &Proof { a, b, c }, &[Fr::from(12u64)]).unwrap(),
+        "in-process circom->wasmi->prove must verify (c = 3*4 = 12)"
+    );
+    assert!(!verify_core(&pvk, &Proof { a, b, c }, &[Fr::from(11u64)]).unwrap());
+}
+
 #[test]
 fn emitted_vk_matches_setup_vk_shape() {
     // The setup VK flows into the Solidity emitter (§7) with the right arity.

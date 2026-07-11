@@ -31,11 +31,12 @@ __all__ = [
     "__version__",
 ]
 
-# In-process witness generation + prove (`prove(pk, graph_path, inputs)`) is only present
-# when the extension is built with the `native` feature (pure-Rust circom-witnesscalc).
+# In-process circom compilation + witness generation (`setup_circom` and
+# `prove(pk, inputs)`) are present when the extension is built with the `native` feature
+# (circom compiler crates + wasmi). Bundled in the published wheels.
 try:  # pragma: no cover
-    from ._groth16py import prove  # noqa: F401
+    from ._groth16py import prove, setup_circom  # noqa: F401
 
-    __all__.append("prove")
+    __all__ += ["setup_circom", "prove"]
 except ImportError:  # pragma: no cover
     pass

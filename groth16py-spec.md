@@ -6,9 +6,9 @@
 
 > **Implementation amendments (2026-07-11).** Three decisions refine this draft; the sections below are updated to match:
 > 1. **General, not tornado-specific.** The library targets *arbitrary* BN254 Groth16 circuits. `nPublic`, the VK, the circuit inputs, and the emitted verifier are all parameterized; the withdraw circuit is only the driving example.
-> 2. **Pure Rust, no wasmer.** Witness generation uses `circom-witnesscalc` (iden3, graph-based) instead of `ark-circom` (which bundles a wasmer runtime). R1CS is read by our own pure-Rust parser (`r1cs.rs`). This makes §9.1 option 2 the default, not an upgrade.
+> 2. **Pure Rust, no wasmer — fully in-process circom.** Instead of `ark-circom` (wasmer) or the `circom-witnesscalc`+`build-circuit` graph approach (protoc/bindgen), we link circom's own compiler crates (GPL, pinned git) to compile `.circom` → `.r1cs` + `.wasm` in-process, and run the `.wasm` under `wasmi` (pure-Rust WASM interpreter). No wasmer, no protoc, no external tools. R1CS is read by our own parser (`r1cs.rs`).
 > 3. **uv for Python.** Local dev and CI use `uv` + virtual environments (§13).
-> 4. **arkworks 0.5.** The core is on arkworks 0.5 (was 0.4 in the draft), matching `circom-witnesscalc`'s `ark-bn254 0.5` so the dependency tree shares one `ark-bn254` instead of duplicating versions.
+> 4. **arkworks 0.5.** The core is on arkworks 0.5 (was 0.4 in the draft) — current arkworks, and coherent project-wide.
 > 5. **License: GPL-3.0.** In-process witness-graph building links the circom compiler (GPL-3.0), so the library is distributed under GPL-3.0 (was MIT/Apache in the draft). The emitted Solidity verifier templates keep their own MIT headers.
 
 ---
@@ -103,7 +103,8 @@ groth16py/
 |---|---|---|
 | BN254 curve, fields `Fr`/`Fq`, pairing | `ark-bn254`, `ark-ec`, `ark-ff` | `alt_bn128`; matches EVM precompiles |
 | Groth16 setup / prove / verify | `ark-groth16` | `Groth16`, `PreparedVerifyingKey`, `prove`, `verify_proof` |
-| Witness generation (**default, pure Rust, no wasmer**) | **`circom-witnesscalc`** (iden3) | graph-based; evaluates a precompiled circuit graph in pure Rust — **no WASM runtime**. Chosen over `ark-circom`, which bundles wasmer (amendment 2). |
+| Circuit compilation (`native`) | **circom compiler crates** (`parser`, `constraint_generation`, `compiler`, …; GPL, pinned git) | `.circom` → `.r1cs` + `.wasm`, in-process. Pure Rust (LALRPOP), no protoc/clang. WAT assembled with `wast`. |
+| Witness generation (`native`, **pure Rust, no wasmer**) | **`wasmi`** (pure-Rust WASM interpreter) | runs circom's `.wasm` witness calculator via the circom-2 ABI. No native codegen, no wasmer. Chosen over `ark-circom` (wasmer) and `circom-witnesscalc` (protoc). |
 | R1CS ingestion | **`r1cs.rs`** (our pure-Rust parser) | parse circom's documented `.r1cs` binary format directly; file-format glue, not crypto (§1.1). Avoids pulling `ark-circom`/wasmer. |
 | snarkjs ⇄ arkworks ⇄ Ethereum encoding | **`encoding.rs`** (ours) + `ark-serialize` | G1/G2 ⇄ `U256`, the Fp2 component swap. `encoding.rs` is the sole source of truth (no `ark-circom` `ethereum` module). |
 | JSON parsing (snarkjs vk/proof) | `serde`, `serde_json` | |
@@ -179,24 +180,30 @@ The `bytes`-style contract:
 
 ## 9. Witness generation & proving
 
-Delegated to `circom-witnesscalc` (pure-Rust witness, amendment 2) + `ark-groth16` — no
+Delegated to circom's own compiler (in-process, amendment 2) + `wasmi` + `ark-groth16` — no
 bespoke witness calculator. The R1CS is read in pure Rust by `r1cs.rs` (§9.1).
 
-**In-process witness generation is built into the wheel** (the `native` Cargo feature, on by
-default in `pyproject.toml`): `prove(pk, graph_path, inputs)` evaluates a `circom-witnesscalc`
-**graph** in pure Rust (no wasmer) to compute the witness, then proves. `pip install` users
-get this with no build tools; building the wheel *from source* needs `protoc`
-(circom-witnesscalc serializes its graph via protobuf).
+**The whole circom → witness → proof pipeline runs in one process** (the `native` Cargo
+feature, on by default in `pyproject.toml`), pure Rust, no external tools:
 
-The graph is a per-circuit build artifact (like `.wasm`/`.r1cs`), produced once by the
-pure-Rust `build-circuit` CLI. `build-circuit` embeds the circom compiler (it depends on the
-circom crates by git and is itself unpublished), so it is a **build-time tool, never a library
-dependency** — the same reason `circom` itself stays external.
+1. `setup_circom(circom_path, links)` links **circom's own compiler crates** (GPL, pinned git
+   rev) to compile `.circom` → `.r1cs` (for setup) + `.wasm` (the witness calculator). circom
+   is pure Rust (LALRPOP only) — no protoc/clang/wasmer. `write_wasm` emits WAT, assembled to
+   binary with the `wast` crate (as circom's own `wat_to_wasm` does).
+2. `prove(pk, inputs)` runs that `.wasm` under **`wasmi`** — a pure-Rust WASM *interpreter*
+   (no native codegen, no wasmer) — via the circom-2 witness-calculator ABI, to compute the
+   witness, then proves with `ark-groth16`.
 
-The Rust crypto core (`cargo test`, default features) needs **no protoc**: encoding, verify,
-`setup(r1cs_path)`, `prove_wtns(pk, wtns_path)` (prove from a precomputed `.wtns`), and the
-Solidity emitter are pure arkworks. `prove_wtns` is the escape hatch when a witness is
-generated by a separate step rather than in-process.
+`pip install` users get this with no build tools; a *from-source* wheel build just compiles
+the circom crates (pure Rust, ~1–2 min). We deliberately do **not** use `circom-witnesscalc` +
+`build-circuit` (graph approach): that needed `protoc` + `bindgen` and a niche graph builder;
+linking circom's compiler + `wasmi` is lighter, uses circom's reference wasm backend, and
+needs no protoc.
+
+The Rust crypto core (`cargo test`, default features) links none of the circom/wasmi crates:
+encoding, verify, `setup(r1cs_path)`, `prove_wtns(pk, wtns_path)` (prove from a precomputed
+`.wtns`), and the Solidity emitter are pure arkworks. `prove_wtns` is the escape hatch when a
+witness is generated by a separate step rather than in-process.
 
 - **Witness input map** (general): any circom signal map, e.g. for withdraw
   `{root, nullifierHash, recipient, relayer, fee, refund, nullifier, secret, pathElements[], pathIndices[]}`.
@@ -207,17 +214,21 @@ generated by a separate step rather than in-process.
 
 `python-snarks` needs `wasmer` because witness generation means **executing circom's compiled witness calculator (a WASM program)**. Verification needs no witness, hence **no WASM** — the entire verifier/verification path (§6, §7, §10 `verify*`) is WASM-free.
 
-For the proving path (no reimplementation either way):
+For the proving path (no reimplementation — glue over circom's own compiler + a stock WASM interpreter):
 
-**`circom-witnesscalc` (iden3) — the chosen default (amendment 2).** Graph-based: it
-evaluates a precompiled circuit **graph** in pure Rust, so **no WASM runtime and no wasmer**
-enter the crate at all. The graph artifact (a `.bin`) is produced at build time by
-circom-witnesscalc's `build-circuit` tool from the circom compiler output — analogous to the
-`.wasm`, but consumed by a pure-Rust evaluator. This keeps the whole wheel free of a native
-WASM backend, which also removes the trickiest cross-platform packaging risk (§13).
+**circom compiler + `wasmi` — the chosen approach (amendment 2).** We link circom's own
+compiler crates (GPL, pinned git rev) to compile `.circom` → `.r1cs` + `.wasm` in-process, and
+run the `.wasm` witness calculator under **`wasmi`**, a pure-Rust WASM *interpreter* (no native
+codegen, no wasmer). circom is pure Rust (LALRPOP), so the whole path needs **no protoc, no
+clang, no external tools** — and it uses circom's own reference wasm backend.
 
-`ark-circom` is **not used**: its witness calculator bundles wasmer, which the pure-Rust
-requirement rules out. (It was the original draft's default; superseded.)
+Two alternatives were rejected: **`ark-circom`** bundles wasmer (the pure-Rust requirement
+rules it out); **`circom-witnesscalc`** (graph-based) is pure Rust but its build needs
+`protoc` + `bindgen`, and its `build-circuit` graph builder is a niche tool that still embeds
+the circom compiler. Linking circom directly + `wasmi` is lighter and more standard.
+
+The interpreter is slower than a native-codegen/graph evaluator, but pure Rust and portable;
+fast enough for the §12 target. `wasmi` is the tradeoff for zero heavy build deps.
 
 ### 9.2 Compatibility caveat (must stay explicit)
 
@@ -278,7 +289,7 @@ CI runs 1–5 without Node; 6 gated behind a modern-circom job.
 - Ship `py.typed` + `.pyi`.
 - **Python tooling: `uv` + virtual environments** (amendment 3). Local dev: `uv venv`, `uv pip install maturin pytest`, `uv run maturin develop`, `uv run pytest`.
 - CI: `cargo test`, then `uv`-managed `maturin develop` + `pytest` per platform; §11.1–5 in a Foundry+anvil job; §11.6 in a modern-circom job.
-- **No wasmer, but `protoc` at build time (amendment 2):** witness generation uses `circom-witnesscalc` (pure-Rust graph, no wasmer), so there is no native WASM backend to port across wheel targets — the original draft's likeliest packaging snag is designed out. In its place, building the wheel needs `protoc` (circom-witnesscalc serializes its graph via protobuf) and clang/bindgen; add `protoc` to every wheel-build job (`arduino/setup-protoc`). Prebuilt wheels install with no build tools. Pin `circom-witnesscalc` and confirm the `build-circuit` graph-artifact step in the modern-circom job.
+- **No wasmer, no protoc, no clang (amendment 2):** the `native` witness path links only circom's pure-Rust compiler crates + `wasmi` + `wast` — all pure Rust — so there is no native WASM backend and no protobuf/bindgen build step to port across wheel targets. The original draft's likeliest packaging snag is fully designed out. A *from-source* wheel build just compiles the circom crates (~1–2 min); prebuilt wheels install with nothing. The circom crates are pinned by git rev for reproducibility.
 
 ---
 
@@ -304,7 +315,7 @@ M1–M3 deliver verifier construction + verification (no WASM, no redeploy). M4�
 
 ## 16. Open questions / risks
 - **Encoding conventions:** `encoding.rs` owns the snarkjs/Ethereum ⇄ arkworks conversions outright (no `ark-circom`); the Fp2 swap/endianness must be pinned down by the §11.1 round-trips. `encoding.rs` is the sole source of truth.
-- **`circom-witnesscalc` graph pipeline:** pinned at `0.3` (latest). Confirm its `build-circuit` graph-artifact step reproduces the witness the deployed setup expects; validate against a known-good proof early. (Pure Rust, so no wasmer wheel-portability problem — that draft risk is designed out, §13.)
+- **In-process circom + `wasmi`:** we link circom's unpublished compiler crates by pinned git rev (`ad44e91`), so upgrades are a deliberate, tested bump — the internal APIs aren't stable. circom emits WAT with legacy opcodes, assembled via `wast` pinned to `=39.0.0` (newer `wat`/`wast` dropped those aliases — the pin is load-bearing). `wasmi` is an interpreter (slower than native codegen); confirm the §12 witness+prove target on the real ~28k-constraint circuit. Also note `circom-witnesscalc`'s documented unimplemented circom features don't apply here — we use circom's own compiler, so any circuit `circom` accepts compiles.
 - **Legacy vs modern artifacts:** verify/verifier-export need only VK+proofs (convertible); witness/setup need a modern circom recompile of `withdraw.circom`. Confirm the recompiled circuit yields the same constraints (so the emitted verifier can match) or accept the one-time redeploy.
 - **`groth` vs `groth16` protocol string:** accept both on import; the BN254 Groth16 group elements are identical.
 - **Pairing sign/order:** match `contracts/Verifier.sol`'s negate-`A` and pairing ordering precisely in the emitter; diff against the deployed contract, don't assume.

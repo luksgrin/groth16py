@@ -42,41 +42,41 @@ verifier.verify_snarkjs(proof_json, public_json)
 sol = vk.to_solidity(style="snarkjs")               # canonical snarkjs ABI (default)
 sol = vk.to_solidity(style="bytes")                 # websnark/tornado `bytes` ABI (compat)
 
-# native mode (modern .r1cs): setup, then prove (§8, §9)
-pk, vk = groth16py.setup("circuit.r1cs")            # unsafe single-party — labelled (§8, §14)
+# native mode — fully in-process from circom source (§8, §9)
+pk, vk = groth16py.setup_circom("circuit.circom", ["path/to/circomlib"])  # unsafe single-party (§8, §14)
+proof = groth16py.prove(pk, {"a": 3, "b": 4})       # witness computed in-process -> eth bytes (§6b)
 
-# prove from a precomputed .wtns witness (always available, pure Rust, no protoc):
-proof = groth16py.prove_wtns(pk, "circuit.wtns")    # -> eth bytes (§6b)
-
-# or generate the witness in-process from a circom-witnesscalc graph (needs the `native`
-# feature; see below):
-proof = groth16py.prove(pk, "circuit_graph.bin", inputs)
+# or, without the circom compiler, prove from a precomputed .wtns witness:
+pk, vk = groth16py.setup("circuit.r1cs")
+proof = groth16py.prove_wtns(pk, "circuit.wtns")
 ```
 
-### Native proving & in-process witness generation
+### Native proving: fully in-process, no external tools
 
-Witness generation is built into the library and runs **in-process, pure Rust, no wasmer**:
-`prove(pk, graph, inputs)` evaluates a `circom-witnesscalc` **graph** to compute the witness,
-then proves. The graph is a per-circuit build artifact (like `.wasm`/`.r1cs`), produced once
-by the pure-Rust `build-circuit` CLI — that tool embeds the circom compiler, so it can only
-ever be a build-time tool, never a library dependency.
+`setup_circom` + `prove` do the **entire** circom → witness → proof pipeline in one process —
+**pure Rust, no wasmer, no protoc, no external `circom`/`snarkjs`/Node**:
 
-Two entry points:
+1. **Compile** — `setup_circom` links circom's own compiler crates (GPL, git-pinned) to turn
+   `.circom` into `.r1cs` (for setup) + `.wasm` (the witness calculator). circom is pure Rust
+   (LALRPOP only), so this needs no protoc/clang.
+2. **Witness** — `prove(pk, inputs)` runs that `.wasm` under
+   [`wasmi`](https://github.com/wasmi-labs/wasmi), a pure-Rust WASM **interpreter** (no native
+   codegen, no wasmer), to compute the witness.
+3. **Prove** — `ark-groth16` over the witness → the Ethereum `bytes` proof (§6b).
 
-- `prove(pk, graph_path, inputs)` — in-process witness gen from a circom-witnesscalc graph.
-- `prove_wtns(pk, wtns_path)` — prove from a precomputed `.wtns` witness (from any tool),
-  when you'd rather generate the witness as a separate step.
+Escape hatch: `prove_wtns(pk, wtns_path)` proves from a `.wtns` witness produced by any tool,
+for the default (non-native) build.
 
 Build tiers:
 
-- **Wheels / `maturin`** bundle in-process `prove` (the `native` feature), so `pip install`
-  users get it with **no build tools**. Building the wheel **from source** needs `protoc`
-  (circom-witnesscalc serializes its graph with protobuf).
-- **`cargo test` / the Rust crypto core** use the default (no-native) features and need
-  **no protoc** — encoding, verify, setup, `prove_wtns`, and the Solidity emitter are all
-  pure arkworks.
+- **Wheels / `maturin`** bundle the `native` feature (circom compiler + wasmi), so
+  `pip install` users get in-process `setup_circom`/`prove` with **no build tools**. Building
+  the wheel *from source* compiles the circom crates (pure Rust; ~1–2 min, no protoc/clang).
+- **`cargo test` / the Rust crypto core** use the default (no-native) features — encoding,
+  verify, `setup`, `prove_wtns`, and the Solidity emitter are pure arkworks, GPL-tooling-free,
+  and build in seconds.
 
-Nothing here uses wasmer; witness generation is graph-based pure Rust either way.
+Nothing uses wasmer; the witness runtime is a pure-Rust interpreter.
 
 ### Solidity verifier styles
 
@@ -107,10 +107,12 @@ src/
   encoding.rs           # snarkjs/ethereum <-> arkworks conversions (§6)
   vk.rs                 # VerifyingKey: import/export/serialize (§5)
   verify.rs             # proof verification, WASM-free (§10)
-  r1cs.rs               # pure-Rust circom .r1cs reader, no wasmer (§9.1)
-  witness.rs            # witness generation via circom-witnesscalc, pure Rust (§9)
+  r1cs.rs               # pure-Rust circom .r1cs reader + ConstraintSynthesizer (§9.1)
+  witness.rs            # .wtns witness reader, pure Rust (§9)
+  compile.rs            # in-process circom -> r1cs + wasm (circom crates, native) (§9.1)
+  wasm_witness.rs       # circom .wasm run under wasmi, pure Rust (native) (§9.1)
   prove.rs              # proving via ark-groth16 (§9)
-  setup.rs              # local setup / ceremony import (§8)
+  setup.rs              # local setup (from .r1cs or .circom) / ceremony import (§8)
   solidity.rs           # Solidity verifier emitter, 2 styles (§7)
 templates/
   verifier_snarkjs.sol.tmpl   # canonical snarkjs ABI template (§7)
@@ -126,25 +128,24 @@ tests/
 
 ### No wasmer — pure Rust
 
-Witness generation is the only place WASM would enter (§9.1). Instead of `ark-circom`'s
-bundled wasmer runtime, we use **`circom-witnesscalc`** (iden3), which evaluates a
-precompiled circuit **graph** in pure Rust. The `.r1cs` is read by our own binary-format
-parser (`r1cs.rs`). Nothing in the crate depends on wasmer, which also removes the
-trickiest cross-platform wheel-packaging risk.
+Instead of `ark-circom`'s bundled wasmer runtime, the circom `.wasm` witness calculator runs
+under [`wasmi`](https://github.com/wasmi-labs/wasmi) — a pure-Rust WASM **interpreter** with
+no native codegen. Circuit compilation uses circom's own pure-Rust compiler crates. Nothing
+in the crate depends on wasmer, protoc, or clang, which removes the trickiest cross-platform
+wheel-packaging risk entirely.
 
 ## Development
 
 Python tooling is [uv](https://docs.astral.sh/uv/)-based; the extension builds with maturin.
-Because the wheel bundles in-process witness generation, `maturin` builds need `protoc`
-(`brew install protobuf` / `apt install protobuf-compiler`). The Rust-only `cargo test`
-does not.
+No external build tools are needed (no protoc/clang/wasmer); a `maturin` build compiles the
+circom compiler crates from source (~1–2 min), while the Rust-only `cargo test` skips them.
 
 ```sh
-cargo test                       # Rust core (encoding, verify, setup, prove, emitter) — no protoc
+cargo test                       # Rust core (encoding, verify, setup, prove_wtns, emitter) — seconds
 
 uv venv                          # create .venv
 uv pip install maturin pytest    # install build + test tooling into it
-uv run maturin develop           # build the extension (native, in-process prove) into .venv
+uv run maturin develop           # build the extension (native: circom + wasmi) into .venv
 uv run pytest                    # Python acceptance tests (§11)
 ```
 
@@ -153,8 +154,8 @@ uv run pytest                    # Python acceptance tests (§11)
 1. **M1** — encoding + VK import (§5, §6)
 2. **M2** — verification, WASM-free (§10)
 3. **M3** — Solidity emitter (both styles); reproduce `tests/fixtures/Verifier.sol` (§7)
-4. **M4** — witness + prove, pure Rust (`.wtns` reader default; `circom-witnesscalc` graph under `native`) (§9) ✓ core
-5. **M5** — setup: native single-party over a circom `.r1cs` (§8) ✓ core
+4. **M4** — witness + prove, fully in-process (circom compiler + wasmi under `native`; `.wtns` reader default) (§9) ✓
+5. **M5** — setup: native single-party from `.r1cs` or `.circom` (§8) ✓
 6. **M6** — packaging: abi3 wheels + CI (§13)
 
 ## Security (§14)

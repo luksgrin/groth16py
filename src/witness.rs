@@ -1,13 +1,9 @@
-//! Witness handling — PURE RUST, NO WASMER (§9.1).
+//! Witness `.wtns` reader — PURE RUST (§9.1).
 //!
-//! Two ways to obtain a witness, both wasmer-free:
-//!   - [`read_wtns`] (default): parse a precomputed `.wtns` file (snarkjs/circom format).
-//!     The witness may be produced by any tool; the library just reads it.
-//!   - [`witness_from_graph`] (`native` feature): evaluate a `circom-witnesscalc` circuit
-//!     **graph** in pure Rust — no WASM runtime, unlike `ark-circom`. This is the crate-based
-//!     WASM-free path (§9.1 option 2).
-//!
-//! Both yield a full assignment `Vec<Fr>` (index 0 == the constant `1`).
+//! Parses a precomputed `.wtns` file (snarkjs/circom format) into a full assignment
+//! `Vec<Fr>` (index 0 == the constant `1`). The witness may be produced by any tool; this
+//! is the escape hatch used by `prove_wtns` in the default build. In-process witness
+//! generation from a circom `.wasm` lives in [`crate::wasm_witness`] (`native` feature).
 
 use std::io::{Cursor, Read};
 
@@ -89,50 +85,4 @@ fn read_u64<T: AsRef<[u8]>>(cur: &mut Cursor<T>) -> Result<u64> {
     let mut b = [0u8; 8];
     read_exact(cur, &mut b)?;
     Ok(u64::from_le_bytes(b))
-}
-
-// --- native in-process witness generation (circom-witnesscalc graph, §9.1 option 2) ---
-
-/// Evaluate a `circom-witnesscalc` graph over a circom input map, in pure Rust (§9.1).
-/// `calc_witness` returns `.wtns` bytes, which we parse with [`parse_wtns`].
-#[cfg(feature = "native")]
-pub fn witness_from_graph(graph_path: &str, inputs_json: &str) -> Result<Vec<Fr>> {
-    let graph = std::fs::read(graph_path)
-        .map_err(|e| Error::Witness(format!("cannot read graph {graph_path}: {e}")))?;
-    let wtns = circom_witnesscalc::calc_witness(inputs_json, &graph)
-        .map_err(|e| Error::Witness(format!("witness calculation failed: {e}")))?;
-    parse_wtns(&wtns)
-}
-
-/// Convert a Python input dict `{signal: int | [int, ...] | [[...]] }` into the JSON string
-/// circom-witnesscalc expects (decimal strings). Requires the `native` feature.
-#[cfg(feature = "native")]
-pub fn pydict_to_inputs_json(inputs: &pyo3::Bound<'_, pyo3::types::PyDict>) -> Result<String> {
-    use pyo3::types::{PyAnyMethods, PyDictMethods};
-
-    fn to_json(v: &pyo3::Bound<'_, pyo3::PyAny>) -> Result<serde_json::Value> {
-        use pyo3::types::{PyAnyMethods, PyListMethods};
-        if let Ok(list) = v.downcast::<pyo3::types::PyList>() {
-            let mut arr = Vec::with_capacity(list.len());
-            for item in list.iter() {
-                arr.push(to_json(&item)?);
-            }
-            Ok(serde_json::Value::Array(arr))
-        } else if let Ok(n) = v.extract::<num_bigint::BigUint>() {
-            Ok(serde_json::Value::String(n.to_string()))
-        } else if let Ok(s) = v.extract::<String>() {
-            Ok(serde_json::Value::String(s))
-        } else {
-            Err(Error::Witness(format!("unsupported input value: {v:?}")))
-        }
-    }
-
-    let mut map = serde_json::Map::new();
-    for (k, val) in inputs.iter() {
-        let key: String = k
-            .extract()
-            .map_err(|_| Error::Witness("input keys must be strings".into()))?;
-        map.insert(key, to_json(&val)?);
-    }
-    Ok(serde_json::Value::Object(map).to_string())
 }

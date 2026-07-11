@@ -17,9 +17,21 @@ crate-type = ["cdylib", "rlib"]
 # `extension-module` is enabled by maturin at wheel-build time (see pyproject.toml), NOT
 # by default — so `cargo test` links libpython and can exercise the pure-Rust logic.
 default = []
-# Native proving path (§9): pulls in the pure-Rust witness calculator. The verify/solidity
-# path (M1-M3) needs none of this, so it stays out of the default build.
-native = ["dep:circom-witnesscalc"]
+# In-process witness generation (§9): links the circom compiler crates (GPL, git-pinned) to
+# compile .circom -> .r1cs + .wasm, and `wasmi` (pure-Rust interpreter, no wasmer) to run the
+# .wasm witness calculator. The verify/solidity/setup-from-r1cs path (M1-M3) needs none of
+# this, so it stays out of the default build (which also keeps `cargo test` fast + GPL-free).
+native = [
+    "dep:wasmi",
+    "dep:wast",
+    "dep:tempfile",
+    "dep:parser",
+    "dep:type_analysis",
+    "dep:constraint_generation",
+    "dep:compiler",
+    "dep:program_structure",
+    "dep:constraint_writers",
+]
 
 [dependencies]
 # --- Python bindings / packaging (§4.1) ---
@@ -39,15 +51,28 @@ ark-relations = "0.5"
 # ark-relations (above) provides the ConstraintSynthesizer used to feed r1cs + witness in.
 ark-groth16 = { version = "0.5", default-features = false }
 
-# --- Witness generation: PURE RUST, NO WASMER (§9.1) ---
-# circom-witnesscalc (iden3) is graph-based: it evaluates a precompiled circuit graph in
-# pure Rust — no wasmer, no bundled WASM runtime. We deliberately do NOT use `ark-circom`
-# (its witness calculator embeds wasmer). Optional: only the `native` feature needs it.
-circom-witnesscalc = { version = "0.3", optional = true }
+# --- In-process witness generation: PURE RUST, NO WASMER (§9.1, `native` feature) ---
+# We compile .circom in-process with circom's own compiler crates (pure Rust — only LALRPOP
+# codegen, no protoc/clang/wasmer), producing .r1cs (for setup) + .wasm (the witness
+# calculator). circom is GPL-3.0, hence this crate's license. Pinned to the rev build-circuit
+# v0.1.1 resolves to, for reproducibility.
+wasmi = { version = "0.40", optional = true }
+# circom emits the witness calculator as WAT text (with legacy opcodes like `get_local`);
+# `wast` pinned to the exact version circom uses assembles it to binary wasm — replicating
+# circom's own `wat_to_wasm`. Newer `wat`/`wast` dropped the legacy opcode aliases, so the
+# pin is load-bearing.
+wast = { version = "=39.0.0", optional = true }
+tempfile = { version = "3", optional = true }
+parser = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
+type_analysis = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
+constraint_generation = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
+compiler = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
+program_structure = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
+constraint_writers = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
 
-# R1CS ingestion is done in `src/r1cs.rs` by parsing circom's documented `.r1cs` binary
-# format directly (file-format glue, not crypto — §1.1). No extra crate needed beyond the
-# arkworks field/serialize deps above.
+# The witness runtime uses `wasmi` (pure-Rust WASM interpreter — no native codegen, no wasmer,
+# no C). R1CS ingestion is `src/r1cs.rs` (circom .r1cs binary parser). The .wtns reader
+# (`src/witness.rs`) stays available in the default build for precomputed witnesses.
 
 # --- JSON parsing (snarkjs vk/proof) (§4.1) ---
 serde = { version = "1", features = ["derive"] }
