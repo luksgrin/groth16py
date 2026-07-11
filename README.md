@@ -42,10 +42,32 @@ verifier.verify_snarkjs(proof_json, public_json)
 sol = vk.to_solidity(style="snarkjs")               # canonical snarkjs ABI (default)
 sol = vk.to_solidity(style="bytes")                 # websnark/tornado `bytes` ABI (compat)
 
-# native mode (modern .r1cs + circom-witnesscalc graph): setup / prove
+# native mode (modern .r1cs): setup, then prove (§8, §9)
 pk, vk = groth16py.setup("circuit.r1cs")            # unsafe single-party — labelled (§8, §14)
-proof = groth16py.prove(pk, "circuit_graph.bin", inputs)   # pure-Rust witness -> eth bytes
+
+# prove from a precomputed .wtns witness (always available, pure Rust, no protoc):
+proof = groth16py.prove_wtns(pk, "circuit.wtns")    # -> eth bytes (§6b)
+
+# or generate the witness in-process from a circom-witnesscalc graph (needs the `native`
+# feature; see below):
+proof = groth16py.prove(pk, "circuit_graph.bin", inputs)
 ```
+
+### Native proving: two build tiers
+
+Witness generation is the only place a heavier toolchain would enter (§9.1), so it is
+opt-in:
+
+- **Default build** — `setup` (reads a circom `.r1cs`), `prove_wtns` (reads a `.wtns`
+  witness produced by any tool), verify, and the Solidity emitter. Pure arkworks; no
+  `protoc`, no wasmer, no circom-witnesscalc.
+- **`native` feature** — adds `prove(pk, graph, inputs)`, which evaluates a
+  `circom-witnesscalc` graph **in pure Rust** (no wasmer) to compute the witness in-process.
+  Linking circom-witnesscalc needs `protoc` at build time. Build it with
+  `maturin develop --features native` (or `cargo build --features native`).
+
+Either way the witness path is wasmer-free; the tiers only differ in whether witness
+generation happens in-process or as a prior CLI step.
 
 ### Solidity verifier styles
 
@@ -119,8 +141,8 @@ uv run pytest                    # Python acceptance tests (§11)
 1. **M1** — encoding + VK import (§5, §6)
 2. **M2** — verification, WASM-free (§10)
 3. **M3** — Solidity emitter (both styles); reproduce `tests/fixtures/Verifier.sol` (§7)
-4. **M4** — witness + prove, pure Rust via `circom-witnesscalc` (§9)
-5. **M5** — setup: single-party + ceremony import (§8)
+4. **M4** — witness + prove, pure Rust (`.wtns` reader default; `circom-witnesscalc` graph under `native`) (§9) ✓ core
+5. **M5** — setup: native single-party over a circom `.r1cs` (§8) ✓ core
 6. **M6** — packaging: abi3 wheels + CI (§13)
 
 ## Security (§14)

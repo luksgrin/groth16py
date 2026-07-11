@@ -177,11 +177,22 @@ The `bytes`-style contract:
 
 ## 9. Witness generation & proving
 
-Both delegated to `ark-circom` + `ark-groth16` — no bespoke witness calculator.
+Delegated to `circom-witnesscalc` (pure-Rust witness, amendment 2) + `ark-groth16` — no
+bespoke witness calculator. The R1CS is read in pure Rust by `r1cs.rs` (§9.1).
 
-- **Witness:** `ark-circom` `CircomBuilder`/`CircomConfig` loads the circuit's `.wasm` + `.r1cs`, takes the input map
-  `{root, nullifierHash, recipient, relayer, fee, refund, nullifier, secret, pathElements[], pathIndices[]}`,
-  and produces the witness by running circom's compiled witness calculator.
+**Two build tiers** keep the default wheel light (amendment: `circom-witnesscalc` needs
+`protoc` at build time, so it is opt-in):
+
+- **Default build (no protoc):** `setup(r1cs_path)` and `prove_wtns(pk, wtns_path)` — read a
+  circom `.r1cs` and a precomputed `.wtns` witness (any tool may produce it) and prove via
+  `ark-groth16`. Both parsers (`r1cs.rs`, `witness.rs`) are pure arkworks.
+- **`native` feature:** adds `prove(pk, graph_path, inputs)`, which evaluates a
+  `circom-witnesscalc` **graph** in pure Rust to compute the witness in-process. Both tiers
+  are wasmer-free; they differ only in whether witness generation is in-process or a prior
+  CLI step.
+
+- **Witness input map** (general): any circom signal map, e.g. for withdraw
+  `{root, nullifierHash, recipient, relayer, fee, refund, nullifier, secret, pathElements[], pathIndices[]}`.
 - **Prove:** `ark-groth16` over the witness + proving key.
 - **Export:** emit the proof as the Ethereum `bytes` blob (§6b) so `tornadopy`'s `proof.py` submits it unchanged.
 

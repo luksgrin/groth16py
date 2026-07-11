@@ -32,13 +32,14 @@ def test_module_surface():
         "Verifier",
         "ProvingKey",
         "setup",
-        "prove",
+        "prove_wtns",
         "EncodingError",
         "VerificationError",
         "SetupError",
         "WitnessError",
     ):
         assert hasattr(groth16py, name), name
+    # `prove` (in-process witness gen) is only present in a `native`-feature build.
 
 
 def test_vk_import():
@@ -91,6 +92,63 @@ def test_vk_import_reproduces_verifier_sol():
     fixture = (FIXTURES / "Verifier.sol").read_text()
     assert len(_constants(fixture)) == 31
     assert _constants(sol) == _constants(fixture)
+
+
+BN254_FR = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+
+def _fr_le(n: int) -> bytes:
+    return int(n).to_bytes(32, "little")
+
+
+def _u32(x):
+    return int(x).to_bytes(4, "little")
+
+
+def _u64(x):
+    return int(x).to_bytes(8, "little")
+
+
+def _mul_r1cs() -> bytes:
+    def lc(wire):
+        return _u32(1) + _u32(wire) + _fr_le(1)
+
+    header = _u32(32) + _fr_le(BN254_FR) + _u32(4) + _u32(0) + _u32(1) + _u32(2) + _u64(4) + _u32(1)
+    cons = lc(2) + lc(3) + lc(1)
+    return (
+        b"r1cs" + _u32(1) + _u32(2)
+        + _u32(1) + _u64(len(header)) + header
+        + _u32(2) + _u64(len(cons)) + cons
+    )
+
+
+def _mul_wtns(a, b) -> bytes:
+    header = _u32(32) + _fr_le(BN254_FR) + _u32(4)
+    data = _fr_le(1) + _fr_le(a * b) + _fr_le(a) + _fr_le(b)
+    return (
+        b"wtns" + _u32(2) + _u32(2)
+        + _u32(1) + _u64(len(header)) + header
+        + _u32(2) + _u64(len(data)) + data
+    )
+
+
+def test_native_setup_prove_verify(tmp_path):
+    """M4/M5 (§11.6, toolchain-free half): setup -> prove_wtns -> verify through the
+    Python API, using a hand-built a*b=c circuit."""
+    r1cs = tmp_path / "mul.r1cs"
+    wtns = tmp_path / "mul.wtns"
+    r1cs.write_bytes(_mul_r1cs())
+    wtns.write_bytes(_mul_wtns(3, 4))
+
+    pk, vk = groth16py.setup(str(r1cs))
+    assert vk.n_public == 1
+
+    proof = groth16py.prove_wtns(pk, str(wtns))
+    assert len(proof) == 8 * 32
+
+    verifier = groth16py.Verifier(vk)
+    assert verifier.verify(proof, [12]) is True
+    assert verifier.verify(proof, [13]) is False
 
 
 def test_to_solidity_styles():

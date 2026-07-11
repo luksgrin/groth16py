@@ -14,7 +14,7 @@ from ._groth16py import (  # noqa: F401
     VerifyingKey,
     WitnessError,
     __version__,
-    prove,
+    prove_wtns,
     setup,
 )
 
@@ -23,10 +23,19 @@ __all__ = [
     "Verifier",
     "ProvingKey",
     "setup",
-    "prove",
+    "prove_wtns",
     "EncodingError",
     "VerificationError",
     "SetupError",
     "WitnessError",
     "__version__",
 ]
+
+# In-process witness generation + prove (`prove(pk, graph_path, inputs)`) is only present
+# when the extension is built with the `native` feature (pure-Rust circom-witnesscalc).
+try:  # pragma: no cover
+    from ._groth16py import prove  # noqa: F401
+
+    __all__.append("prove")
+except ImportError:  # pragma: no cover
+    pass

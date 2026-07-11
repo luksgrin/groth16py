@@ -35,18 +35,24 @@ class Verifier:
     def verify_snarkjs(self, proof_json: str, public_json: str) -> bool: ...
 
 class ProvingKey:
-    """Opaque Groth16 proving key (§8)."""
+    """Opaque Groth16 proving key, carrying the R1CS for proving (§8)."""
 
 def setup(r1cs_path: str) -> tuple[ProvingKey, VerifyingKey]:
-    """Native single-party setup — UNSAFE for production funds (§8, §14)."""
+    """Native single-party setup from a circom `.r1cs` — UNSAFE for production funds
+    (§8, §14). Pure Rust, no wasmer."""
+
+def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
+    """Prove from a precomputed `.wtns` witness (snarkjs/circom format); returns the
+    Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.
+    Always available."""
 
 def prove(
     pk: ProvingKey,
     graph_path: str,
     inputs: dict[str, object],
 ) -> bytes:
-    """Witness + prove; returns the Ethereum `bytes` proof blob (§6b, §9).
+    """Generate the witness in-process from a circom-witnesscalc graph + inputs, then prove;
+    returns the Ethereum `bytes` proof blob (§6b, §9). Pure Rust (graph-based), no wasmer.
 
-    Witness generation is pure-Rust (circom-witnesscalc graph), no wasmer. The R1CS
-    matrices are carried inside `pk`, so only the circuit graph + inputs are needed.
-    """
+    Only present when the extension is built with the `native` feature (which links
+    circom-witnesscalc and needs `protoc` at build time)."""
