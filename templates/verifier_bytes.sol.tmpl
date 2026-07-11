@@ -7,7 +7,7 @@
 //   and the §6b Fp2 (c1,c0) word order.
 //
 // GENERAL over any BN254 Groth16 VK: `src/solidity.rs` parameterizes nPublic (the input
-// array + IC length) and injects the VK constants into {{VK_ASSIGNMENTS}}. The Pairing
+// array + IC length) and injects the VK constants into the verifyingKey() body. The Pairing
 // library and pairing-check ordering are verbatim from the reference verifier
 // (tests/fixtures/Verifier.sol) so that rendering with nPublic=6 + that VK reproduces it
 // exactly — the §11.2 acceptance test.

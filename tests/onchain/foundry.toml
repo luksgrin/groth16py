@@ -1,0 +1,7 @@
+# Minimal Foundry project for the on-chain parity check (§11.4). The verifier under src/ is
+# generated at runtime by parity.sh from groth16py's own emitter.
+[profile.default]
+src = "src"
+out = "out"
+libs = []
+solc = "0.8.29"

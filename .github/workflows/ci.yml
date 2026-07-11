@@ -36,3 +36,17 @@ jobs:
       - run: uv pip install maturin pytest
       - run: uv run maturin develop
       - run: uv run pytest -v
+
+  parity:
+    name: on-chain parity (anvil)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: foundry-rs/foundry-toolchain@v1
+      # §11.2 + §11.4: emit both verifier styles from the library, deploy to anvil, and
+      # confirm verifyProof agrees (genuine -> true, tampered -> false).
+      - run: uv venv && uv pip install maturin && uv run maturin develop
+      - run: bash tests/onchain/parity.sh

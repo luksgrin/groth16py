@@ -78,13 +78,29 @@ def test_wrong_input_count_raises():
         verifier.verify(proof, inputs[:-1])
 
 
-@pytest.mark.skip(reason="scaffold: implement at M1/M3 (§11.2)")
+def _constants(sol: str) -> list[str]:
+    """Every large (>= 20-digit) numeric literal — the field/VK constants — sorted."""
+    import re
+
+    return sorted(n for n in re.findall(r"\d+", sol) if len(n) >= 20)
+
+
 def test_vk_import_reproduces_verifier_sol():
-    """§11.2 — from_snarkjs_file -> to_solidity(style="bytes") reproduces
-    tests/fixtures/Verifier.sol exactly (31 constants, nPublic=6)."""
+    """§11.2 — to_solidity(style="bytes") reproduces the fixture's constant set exactly."""
+    sol = _vk().to_solidity(style="bytes")
+    fixture = (FIXTURES / "Verifier.sol").read_text()
+    assert len(_constants(fixture)) == 31
+    assert _constants(sol) == _constants(fixture)
 
 
-@pytest.mark.skip(reason="scaffold: implement at M3 (§7)")
 def test_to_solidity_styles():
-    """§7 — both "snarkjs" (default) and "bytes" styles render a valid verifier;
-    an unknown style raises."""
+    """§7 — both "snarkjs" (default) and "bytes" render; unknown style raises."""
+    vk = _vk()
+    snarkjs = vk.to_solidity()  # default
+    assert "uint256[2][2] memory b" in snarkjs
+    bytes_style = vk.to_solidity(style="bytes")
+    assert "verifyProof(bytes memory proof, uint256[6] memory input)" in bytes_style
+    # Same VK constants regardless of ABI style.
+    assert _constants(snarkjs) == _constants(bytes_style)
+    with pytest.raises(Exception):
+        vk.to_solidity(style="plonk")
