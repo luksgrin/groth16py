@@ -24,6 +24,7 @@ pub mod setup;
 pub mod solidity;
 pub mod verify;
 pub mod vk;
+#[cfg(feature = "native")]
 pub mod witness;
 
 /// The compiled extension module, imported by `python/groth16py/__init__.py` as

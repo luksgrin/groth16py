@@ -1,9 +1,29 @@
 //! `VerifyingKey`: import / export / serialize (§5, §10).
 
-use ark_bn254::{G1Affine, G2Affine};
+use ark_bn254::{Bn254, G1Affine, G2Affine};
 use pyo3::prelude::*;
+use serde::Deserialize;
 
-use crate::error::Result;
+use crate::encoding::{g1_from_snarkjs, g2_from_snarkjs};
+use crate::error::{Error, Result};
+
+/// snarkjs `verification_key.json` shape (§5). Unknown fields (e.g. `vk_alfabeta_12`) are
+/// ignored.
+#[derive(Deserialize)]
+struct SnarkjsVk {
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    curve: Option<String>,
+    #[serde(rename = "nPublic")]
+    n_public: usize,
+    vk_alfa_1: Vec<String>,
+    vk_beta_2: Vec<Vec<String>>,
+    vk_gamma_2: Vec<Vec<String>>,
+    vk_delta_2: Vec<Vec<String>>,
+    #[serde(rename = "IC")]
+    ic: Vec<Vec<String>>,
+}
 
 /// BN254 Groth16 verifying key, mirroring snarkjs `verification_key.json` (§5).
 ///
@@ -31,16 +51,18 @@ impl VerifyingKey {
     /// Parse a snarkjs `verification_key.json` string (§10).
     ///
     /// Accepts `protocol` in {`"groth16"`, `"groth"`} and `curve` in {`"bn128"`,
-    /// `"bn254"`} (§5, §16).
+    /// `"bn254"`, absent} (§5, §16).
     #[staticmethod]
-    pub fn from_snarkjs(_json_str: &str) -> PyResult<Self> {
-        todo!("parse snarkjs VK json -> VerifyingKey (§5, §6)")
+    pub fn from_snarkjs(json_str: &str) -> PyResult<Self> {
+        Ok(Self::parse_snarkjs(json_str)?)
     }
 
     /// Parse a snarkjs VK from a file path (§10).
     #[staticmethod]
-    pub fn from_snarkjs_file(_path: &str) -> PyResult<Self> {
-        todo!("read file then from_snarkjs (§10)")
+    pub fn from_snarkjs_file(path: &str) -> PyResult<Self> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|e| Error::Encoding(format!("cannot read {path}: {e}")))?;
+        Ok(Self::parse_snarkjs(&json)?)
     }
 
     /// Number of public inputs (`nPublic`).
@@ -62,13 +84,73 @@ impl VerifyingKey {
 }
 
 impl VerifyingKey {
-    /// Import a ceremony- or arkworks-produced VK (setup path, §8).
-    pub fn from_ark(_vk: &ark_groth16::VerifyingKey<ark_bn254::Bn254>) -> Result<Self> {
-        todo!("ark_groth16::VerifyingKey -> VerifyingKey (§8)")
+    fn parse_snarkjs(json_str: &str) -> Result<Self> {
+        let raw: SnarkjsVk = serde_json::from_str(json_str)
+            .map_err(|e| Error::Encoding(format!("invalid snarkjs VK JSON: {e}")))?;
+
+        // Accept both the legacy "groth" and modern "groth16" protocol strings (§16).
+        match raw.protocol.as_deref() {
+            None | Some("groth16") | Some("groth") => {}
+            Some(other) => {
+                return Err(Error::Encoding(format!(
+                    "unsupported protocol {other:?} (expected \"groth16\" or \"groth\")"
+                )))
+            }
+        }
+        // BN254 only in v1 (§3 non-goals).
+        match raw.curve.as_deref() {
+            None | Some("bn128") | Some("bn254") | Some("BN254") | Some("BN128") => {}
+            Some(other) => {
+                return Err(Error::Encoding(format!(
+                    "unsupported curve {other:?} (v1 is BN254 only)"
+                )))
+            }
+        }
+
+        if raw.ic.len() != raw.n_public + 1 {
+            return Err(Error::Encoding(format!(
+                "IC length {} != nPublic+1 ({})",
+                raw.ic.len(),
+                raw.n_public + 1
+            )));
+        }
+
+        let ic = raw
+            .ic
+            .iter()
+            .map(|p| g1_from_snarkjs(p))
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(VerifyingKey {
+            n_public: raw.n_public,
+            alpha_1: g1_from_snarkjs(&raw.vk_alfa_1)?,
+            beta_2: g2_from_snarkjs(&raw.vk_beta_2)?,
+            gamma_2: g2_from_snarkjs(&raw.vk_gamma_2)?,
+            delta_2: g2_from_snarkjs(&raw.vk_delta_2)?,
+            ic,
+        })
+    }
+
+    /// Import an arkworks/ceremony-produced VK (setup path, §8).
+    pub fn from_ark(vk: &ark_groth16::VerifyingKey<Bn254>) -> Self {
+        VerifyingKey {
+            n_public: vk.gamma_abc_g1.len().saturating_sub(1),
+            alpha_1: vk.alpha_g1,
+            beta_2: vk.beta_g2,
+            gamma_2: vk.gamma_g2,
+            delta_2: vk.delta_g2,
+            ic: vk.gamma_abc_g1.clone(),
+        }
     }
 
     /// Convert to an arkworks `VerifyingKey` for preparation / verification (§10).
-    pub fn to_ark(&self) -> ark_groth16::VerifyingKey<ark_bn254::Bn254> {
-        todo!("VerifyingKey -> ark_groth16::VerifyingKey")
+    pub fn to_ark(&self) -> ark_groth16::VerifyingKey<Bn254> {
+        ark_groth16::VerifyingKey {
+            alpha_g1: self.alpha_1,
+            beta_g2: self.beta_2,
+            gamma_g2: self.gamma_2,
+            delta_g2: self.delta_2,
+            gamma_abc_g1: self.ic.clone(),
+        }
     }
 }
