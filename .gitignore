@@ -1,0 +1,26 @@
+# Rust
+/target
+Cargo.lock
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+wheels/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# maturin
+*.so
+*.pyd
+*.dylib
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

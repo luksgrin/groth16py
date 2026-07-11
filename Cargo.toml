@@ -1,0 +1,48 @@
+[package]
+name = "groth16py"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "arkworks-backed Python library for BN254 Groth16 (setup, witness, prove, verify, Solidity export)"
+repository = "https://github.com/luksgrin/groth16py"
+readme = "README.md"
+
+# cdylib for the Python extension module; rlib so the crate can be unit-tested with `cargo test`.
+[lib]
+name = "groth16py"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# --- Python bindings / packaging (§4.1) ---
+pyo3 = { version = "0.22", features = ["extension-module", "abi3-py39"] }
+
+# --- BN254 curve, fields, pairing (§4.1) ---
+ark-bn254 = "0.4"
+ark-ec = "0.4"
+ark-ff = "0.4"
+ark-serialize = "0.4"
+ark-relations = "0.4"
+
+# --- Groth16 setup / prove / verify (§4.1) ---
+ark-groth16 = { version = "0.4", default-features = false }
+
+# --- R1CS ingestion + witness generation (§4.1) ---
+# Pulls in a bundled WASM runtime (wasmer crate) to run circom's witness calculator (§9.1 option 1).
+ark-circom = "0.1"
+
+# --- JSON parsing (snarkjs vk/proof) (§4.1) ---
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# --- misc ---
+num-bigint = "0.4"
+thiserror = "1"
+rand = "0.8"
+
+[dev-dependencies]
+# Round-trip / fixture tests (§11).
+hex = "0.4"
+
+[profile.release]
+lto = true
+codegen-units = 1

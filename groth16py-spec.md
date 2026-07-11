@@ -1,0 +1,275 @@
+# Spec: `groth16py` — an arkworks-backed Python library for Groth16 (setup, witness, prove, verify, Solidity export)
+
+**Status:** Draft for implementation
+**Audience:** Engineer implementing the library (Rust + Python, no prior context on this repo assumed)
+**Driving use case:** Replace the Node-based proving/verification shim (`scripts/prove.js`) in `tornadopy` with a pip-installable, Node-free component that covers the full Groth16 lifecycle for the Tornado withdraw circuit.
+
+---
+
+## 1. Purpose
+
+Build **`groth16py`**: a Python package, backed by a Rust core using [arkworks](https://arkworks.rs), that covers the full BN254 Groth16 lifecycle from Python with **no Node.js**:
+
+1. **Witness generation** — compute the circuit witness from inputs.
+2. **Proving** — produce a Groth16 proof.
+3. **Verification** — verify a proof against public inputs, in-process.
+4. **Verifier construction** — emit a Solidity `Verifier` contract from a verifying key, matching the snarkjs-generated verifier pattern this repo deploys (`contracts/Verifier.sol`).
+5. **Setup** — produce proving/verifying keys (single-party; ceremony import supported).
+
+The model to imitate is [`pedersenpy`](https://github.com/luksgrin/pedersen-py): a Rust/arkworks core exposed to Python via PyO3, shipped as `abi3` wheels, `pip install`-able with no Rust toolchain required at install time.
+
+**Package name (final):** `groth16py` — PyPI distribution `groth16py`, import name `groth16py`. Chosen to sit alongside `pedersenpy` in the same `<primitive>py` family; the backend (arkworks) is deliberately kept out of the name so it can change without a rename.
+
+### 1.1 Guiding principle: composition, not reimplementation
+
+**Every cryptographic capability must map to an existing, maintained Rust crate.** We write *glue* (PyO3 bindings, JSON/encoding adapters, a Solidity template), never new crypto or a new witness calculator. §4.1 is the authoritative capability→crate map; if a capability there has no crate, it is out of scope until one exists. This is a hard design constraint, not a preference.
+
+---
+
+## 2. Background & the compatibility question
+
+This project's withdraw circuit (`circuits/withdraw.circom`, ~28k constraints, 6 public inputs) was compiled with **legacy** circom, and its trusted setup produced snarkjs/websnark artifacts:
+
+- `build/circuits/withdraw.json` — legacy compiled circuit (NOT modern circom-2 `.r1cs`/`.wasm`)
+- `build/circuits/withdraw_proving_key.{json,bin}` — Groth16 proving key
+- `build/circuits/withdraw_verification_key.json` — Groth16 VK
+- `contracts/Verifier.sol` — Solidity verifier generated from the VK, **already deployed on-chain**
+
+Groth16 is Groth16 — a proof `(A, B, C)` and the VK are just BN254 group elements — so arkworks can interoperate **iff the (de)serialization conventions are converted correctly** (§6). Two modes:
+
+- **Compat/import mode (no redeploy):** ingest the *existing* snarkjs VK/proof to *verify* and to *regenerate the identical* `Verifier.sol`. Needs only the VK + proofs (both convertible); does **not** need the circuit.
+- **Native mode (self-consistent, requires one redeploy):** recompile `withdraw.circom` with **modern circom** to get `.r1cs` + `.wasm`, then do setup → witness → prove → verify → emit `Verifier.sol` entirely through this library, and deploy that verifier. Because the library generates the matching verifier, this is internally consistent. Legacy `withdraw.json` cannot drive witness/setup — modern recompilation is required for those (§8, §9).
+
+### 2.1 Prior art (why we build this instead of adopting)
+
+- **`zkpy`** (PyPI 0.2.0): a Python *wrapper around `circom` + `snarkjs`* — it shells out to the JS toolchain and **requires Node**. It does not meet the Node-free goal; it is effectively a nicer `prove.js`.
+- **`python-snarks`** (PyPI 0.0.3): a *pure-Python* reimplementation of snarkjs Groth16, using the `wasmer` Python package for witness generation, with `export_solidity_verifier`. Node-free, but **not arkworks** (slow, ~unaudited), explicitly *"for research purpose, not for product,"* and pinned to an **alpha** `wasmer 1.0.0a3`. Unsuitable as a dependency.
+
+`groth16py` supersedes both: Rust/arkworks core (fast, auditable, `abi3` wheels), no Node, and no fragile Python `wasmer` dependency (see §9.1).
+
+---
+
+## 3. Goals / Non-goals
+
+**Goals**
+- `pip install groth16py`; no Node, no `snarkjs`, no Rust toolchain at install time.
+- Full lifecycle: setup, witness generation, prove, verify, Solidity verifier export.
+- Byte-compatible interop with snarkjs `verification_key.json` / `proof.json` and the Ethereum proof `bytes` layout.
+- Regenerate this repo's `contracts/Verifier.sol` from the same VK.
+- Every crypto capability delegated to an existing crate (§4.1); glue only.
+
+**Non-goals**
+- Curves other than BN254 (`alt_bn128`) in v1.
+- Proving systems other than Groth16 in v1.
+- **Reimplementing** the circom compiler, a witness calculator, or any pairing/field/MSM primitive by hand.
+- Trusted-setup *ceremony coordination* (only single-party local setup + ceremony-artifact import).
+- A circom source front-end: circuits enter as compiled artifacts (`.r1cs`/`.wasm`), produced by the external `circom` binary (which is itself Rust; kept as a build-time tool, not embedded).
+
+---
+
+## 4. Architecture
+
+```
+groth16py/
+├── Cargo.toml                # Rust core crate (cdylib)
+├── pyproject.toml            # maturin build backend, abi3
+├── src/                      # Rust
+│   ├── lib.rs                # PyO3 module definition
+│   ├── encoding.rs           # snarkjs/ethereum <-> arkworks conversions (§6)
+│   ├── vk.rs                 # VerifyingKey: import/export/serialize
+│   ├── verify.rs             # proof verification (no WASM)
+│   ├── witness.rs            # witness generation via ark-circom (§9)
+│   ├── prove.rs              # proving via ark-groth16
+│   ├── setup.rs              # local Groth16 setup / ceremony import (§8)
+│   └── solidity.rs           # Solidity verifier emitter (template, §7)
+└── python/groth16py/
+    ├── __init__.py           # re-exports the compiled extension
+    └── _groth16py.pyi        # type stubs (mypy/pyright), like pedersenpy
+```
+
+- **Rust core**: arkworks + `ark-circom`. Exposed via **PyO3**, built/packaged with **maturin** → **abi3** wheels (Python ≥ 3.9), matching `pedersenpy`.
+- **FFI boundary**: Python passes/receives JSON strings, `bytes`, Python ints, and file paths (for `.r1cs`/`.wasm`). All heavy crypto stays in Rust. No group elements cross the FFI as Python objects in v1.
+
+### 4.1 Capability → crate map (authoritative)
+
+| Capability | Crate(s) | Notes |
+|---|---|---|
+| BN254 curve, fields `Fr`/`Fq`, pairing | `ark-bn254`, `ark-ec`, `ark-ff` | `alt_bn128`; matches EVM precompiles |
+| Groth16 setup / prove / verify | `ark-groth16` | `Groth16`, `PreparedVerifyingKey`, `prove`, `verify_proof` |
+| R1CS ingestion + witness generation | **`ark-circom`** (arkworks-rs/circom-compat) | reads circom-2 `.r1cs` + `.wasm`; **bundles a WASM runtime** (wasmer) to run circom's witness calculator |
+| Witness generation, WASM-free (optional) | `circom-witnesscalc` (iden3) | graph-based; alternative to the WASM runtime if we want zero WASM |
+| snarkjs ⇄ arkworks ⇄ Ethereum encoding | `ark-circom` `ethereum` module, `ark-serialize` | G1/G2 ⇄ `U256`, the Fp2 component swap |
+| JSON parsing (snarkjs vk/proof) | `serde`, `serde_json` | |
+| Python bindings / packaging | `pyo3` (abi3), `maturin` | |
+| Solidity verifier text | **none — template substitution** | emit VK constants into the standard verifier template; **not** crypto, not reimplementation (§7) |
+
+If any future need lacks a crate here, it is out of scope per §1.1.
+
+---
+
+## 5. Data model
+
+BN254 Groth16 verifying key (matching snarkjs `verification_key.json`):
+
+| Field | Type | Notes |
+|---|---|---|
+| `protocol` | string | accept `"groth16"` and legacy `"groth"` |
+| `curve` | string | `"bn128"`/`"bn254"` |
+| `nPublic` | int | 6 for the withdraw circuit |
+| `vk_alpha_1` | G1 | snarkjs `vk_alfa_1` |
+| `vk_beta_2`, `vk_gamma_2`, `vk_delta_2` | G2 | |
+| `IC` | G1[nPublic+1] | length 7 here |
+
+Proof (snarkjs `proof.json`): `pi_a: G1`, `pi_b: G2`, `pi_c: G1`, `protocol`.
+
+Public inputs (withdraw), in order: `[root, nullifierHash, recipient, relayer, fee, refund]` — exactly the array passed to `Verifier.verifyProof(bytes, uint256[6])`.
+
+---
+
+## 6. Encoding conventions (critical — silent-failure zone)
+
+Prefer `ark-circom`'s `ethereum` conversions; keep `encoding.rs` as authoritative fallback and documentation. Convert precisely between three representations, with round-trip tests (§11.1).
+
+**(a) snarkjs JSON** — field elements as **decimal strings**; G1 `[x,y,z]` (`z=="1"`); G2 `[[x_c0,x_c1],[y_c0,y_c1],["1","0"]]` — **Fp2 in `(c0,c1)` order**.
+
+**(b) Ethereum `bytes` proof** (what `contracts/Verifier.sol` decodes via `abi.decode(proof,(uint256[8]))`): big-endian 32-byte words
+`[A.x, A.y, B.x_c1, B.x_c0, B.y_c1, B.y_c0, C.x, C.y]` — **each Fp2 pair is `(c1,c0)`, the swap of snarkjs JSON.** This is the exact swap already relied on in `scripts/prove.js` (websnark `toSolidityInput`) and `src/tornadopy/proof.py`.
+
+**(c) arkworks in-memory** — `Fq2::new(c0, c1)` uses `(c0,c1)` order (matches snarkjs JSON, opposite of the Ethereum layout). Use **uncompressed** forms at the boundary.
+
+**Field bound:** reject any public input `≥ r = 21888242871839275222246405745257275088548364400416034343698204186575808495617` (mirror the on-chain `require(input[i] < SNARK_SCALAR_FIELD)`).
+
+**Subgroup checks:** validate imported points with `is_on_curve` + `is_in_correct_subgroup_assuming_on_curve`; reject otherwise (the precompiles subgroup-check too).
+
+---
+
+## 7. Solidity verifier generation
+
+Given a VK, emit a contract functionally identical to `contracts/Verifier.sol` — by **template substitution of the VK constants**, not by reimplementing anything.
+
+- Interface: `verifyProof(bytes memory proof, uint256[<nPublic>] memory input) public view returns (bool)`.
+- Decode `proof` as `uint256[8]` → `A=G1(p0,p1)`, `B=G2([p2,p3],[p4,p5])`, `C=G1(p6,p7)` (§6b layout).
+- Embed VK constants: `alfa1`(G1), `beta2`,`gamma2`,`delta2`(G2), `IC[nPublic+1]`(G1) as decimal `uint256` literals.
+- `vk_x = IC[0] + Σ input[i]·IC[i+1]`; pairing product `e(-A,B)·e(alfa1,beta2)·e(vk_x,gamma2)·e(C,delta2) == 1` via the `alt_bn128` precompiles, reusing the exact `Pairing` library layout in `contracts/Verifier.sol`.
+- Include the `SNARK_SCALAR_FIELD` input guard. Pragma configurable (repo uses `^0.8.29`).
+
+**Acceptance test (strong):** regenerate from `build/circuits/withdraw_verification_key.json` and match `contracts/Verifier.sol`'s embedded constant set exactly (sorted numeric literals — 31 constants). Deploy to anvil and confirm `verifyProof == true` for a known-good proof.
+
+---
+
+## 8. Setup
+
+- **Import mode:** parse an existing snarkjs VK (compat) or a ceremony-produced key → arkworks `VerifyingKey`/`ProvingKey`. This is the production path.
+- **Native single-party setup:** `ark-groth16` parameter generation over the R1CS ingested by `ark-circom`. **Label clearly as non-ceremony, unsafe for production funds** (leaks toxic waste). For real deployments, import ceremony output.
+- Requires modern circom `.r1cs` (legacy `withdraw.json` unsupported for setup).
+
+---
+
+## 9. Witness generation & proving
+
+Both delegated to `ark-circom` + `ark-groth16` — no bespoke witness calculator.
+
+- **Witness:** `ark-circom` `CircomBuilder`/`CircomConfig` loads the circuit's `.wasm` + `.r1cs`, takes the input map
+  `{root, nullifierHash, recipient, relayer, fee, refund, nullifier, secret, pathElements[], pathIndices[]}`,
+  and produces the witness by running circom's compiled witness calculator.
+- **Prove:** `ark-groth16` over the witness + proving key.
+- **Export:** emit the proof as the Ethereum `bytes` blob (§6b) so `tornadopy`'s `proof.py` submits it unchanged.
+
+### 9.1 Witness engine choice (this is where WASM enters — and *only* here)
+
+`python-snarks` needs `wasmer` because witness generation means **executing circom's compiled witness calculator (a WASM program)**. Verification needs no witness, hence **no WASM** — the entire verifier/verification path (§6, §7, §10 `verify*`) is WASM-free.
+
+For the proving path, two crate-based options (no reimplementation either way):
+1. **`ark-circom` (default):** embeds a WASM runtime (wasmer *crate*) inside the Rust core. This **removes the Python `wasmer` dependency** and its alpha-version fragility — the runtime is bundled in the wheel. WASM still executes, but as an internal implementation detail.
+2. **`circom-witnesscalc` (optional, WASM-free):** iden3's graph-based witness calculator crate; eliminates WASM entirely if desired. Requires generating its graph artifact at build time.
+
+Start with (1); (2) is a drop-in upgrade if a fully WASM-free wheel is wanted.
+
+### 9.2 Compatibility caveat (must stay explicit)
+
+An arkworks proof only verifies against its **matching** VK. It will **not** verify against the *existing deployed* verifier unless the proving key came from the *same* setup as the deployed VK. So the proving path is end-to-end useful in **native mode** (recompile → setup → prove → emit+deploy the matching verifier). This is the same "valid proof, wrong verifier" class of bug already encountered in this repo — keep it front-of-mind in docs and tests.
+
+---
+
+## 10. Python API
+
+```python
+import groth16py
+
+# construct a verifier
+vk = groth16py.VerifyingKey.from_snarkjs(json_str)            # or .from_snarkjs_file(path)
+verifier = groth16py.Verifier(vk)                             # PreparedVerifyingKey under the hood
+
+# verify (no WASM involved)
+verifier.verify(proof: bytes, public_inputs: list[int]) -> bool          # Ethereum bytes layout
+verifier.verify_snarkjs(proof_json: str, public_json: str) -> bool       # snarkjs JSON layout
+
+# emit the Solidity verifier
+sol: str = vk.to_solidity(pragma="^0.8.29", contract_name="Verifier")
+
+# setup / witness / prove (native mode; modern .r1cs/.wasm)
+pk, vk = groth16py.setup(r1cs_path)                            # unsafe single-party; labelled
+proof: bytes = groth16py.prove(pk, wasm_path, r1cs_path, inputs: dict)    # witness + prove -> eth bytes
+```
+
+Errors: `groth16py.{EncodingError, VerificationError, SetupError, WitnessError}` mapped from Rust `Result`. `verify*` returns `bool`; malformed inputs raise. Release the GIL (`py.allow_threads`) around pairing/MSM/witness.
+
+---
+
+## 11. Testing & acceptance criteria
+
+Ground truth: this repo's on-chain verifier on anvil + the existing snarkjs artifacts.
+
+1. **Encoding round-trips** (Rust): snarkjs JSON → arkworks → Ethereum bytes → arkworks → JSON is identity; the Fp2 swap exercised both ways.
+2. **VK import fidelity:** `from_snarkjs_file("build/circuits/withdraw_verification_key.json")` → `to_solidity()` reproduces `contracts/Verifier.sol`'s constant set exactly (31 constants).
+3. **Cross-verify existing proofs:** a websnark/`prove.js`-generated proof + captured public inputs verifies `True`; any flipped input bit → `False`.
+4. **On-chain parity:** deploy `to_solidity()` output to anvil; deployed `verifyProof` and `verifier.verify` agree across ≥ 20 cases (valid / tampered input / tampered proof / out-of-field).
+5. **Field-bound:** public input `≥ r` raises/`False`.
+6. **Native end-to-end:** modern-recompiled circuit → `setup` → `prove` → `to_solidity()` → anvil `verifyProof == true`; and `verifier.verify` agrees.
+
+CI runs 1–5 without Node; 6 gated behind a modern-circom job.
+
+---
+
+## 12. Performance targets
+- Verify: < 10 ms.
+- Solidity generation: < 50 ms.
+- Witness + prove (~28k-constraint circuit): target < 2 s on a modern laptop (arkworks; vs ~5 s websnark, minutes for legacy snarkjs).
+
+---
+
+## 13. Packaging & CI
+- `maturin` backend; **abi3** wheels for CPython ≥ 3.9 (match `pedersenpy`).
+- Wheels: manylinux x86_64/aarch64, macOS x86_64/arm64, Windows x86_64. No Rust toolchain for `pip install`; sdist compiles as fallback.
+- Ship `py.typed` + `.pyi`.
+- CI: `cargo test`, `maturin develop` + `pytest` per platform; §11.1–5 in a Foundry+anvil job; §11.6 in a modern-circom job.
+- **WASM runtime note:** if using `ark-circom` (wasmer crate), confirm the wasmer backend builds on every wheel target (it uses a native compiler backend); pin the wasmer version and test the wheel matrix early — this is the most likely packaging snag.
+
+---
+
+## 14. Security considerations
+- Native setup is **single-party, not a ceremony** — never use its output for mainnet value; import ceremony VKs for production.
+- Constant-time not required (verification is public-data-only; standard arkworks arithmetic acceptable for proving here — document the threat model).
+- Enforce on-curve + correct-subgroup checks on all imported points.
+- Seed the proving RNG from a secure source; never a fixed seed.
+
+---
+
+## 15. Milestones
+1. **M1 — Encoding + VK import** (§5, §6): parse snarkjs VK; round-trips. *Exit:* §11.1–2.
+2. **M2 — Verification** (§10 verify; WASM-free): verify existing proofs in Python. *Exit:* §11.3.
+3. **M3 — Solidity emitter** (§7): reproduce `contracts/Verifier.sol`; on-chain parity. *Exit:* §11.2, §11.4.
+4. **M4 — Witness + prove** (§9, via `ark-circom`): native proving to eth `bytes`. *Exit:* §11.6 prove half.
+5. **M5 — Setup** (§8): native single-party setup + ceremony import. *Exit:* §11.6 end-to-end.
+6. **M6 — Packaging** (§13): abi3 wheels + wasmer-backend matrix, stubs, CI. *Exit:* `pip install` on all targets; full §11 in CI.
+
+M1–M3 deliver verifier construction + verification (no WASM, no redeploy). M4–M5 deliver witness/prove/setup and imply deploying the library-generated verifier once.
+
+---
+
+## 16. Open questions / risks
+- **`ark-circom` convention drift:** its `ethereum` conversions must match this repo's Fp2 swap/endianness exactly — verify empirically (§11.1) before depending on it; `encoding.rs` is the fallback and source of truth.
+- **wasmer wheel portability:** the WASM runtime's native backend is the likeliest cross-platform packaging problem (§13). Evaluate `circom-witnesscalc` (§9.1 option 2) early if the wheel matrix is painful.
+- **Legacy vs modern artifacts:** verify/verifier-export need only VK+proofs (convertible); witness/setup need a modern circom recompile of `withdraw.circom`. Confirm the recompiled circuit yields the same constraints (so the emitted verifier can match) or accept the one-time redeploy.
+- **`groth` vs `groth16` protocol string:** accept both on import; the BN254 Groth16 group elements are identical.
+- **Pairing sign/order:** match `contracts/Verifier.sol`'s negate-`A` and pairing ordering precisely in the emitter; diff against the deployed contract, don't assume.

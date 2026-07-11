@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0
+//
+// Groth16 verifier template (§7). Placeholders are substituted by `src/solidity.rs`.
+// Must stay functionally identical to this repo's `contracts/Verifier.sol`:
+// the Pairing library layout, the negate-A / pairing ordering, and the
+// SNARK_SCALAR_FIELD guard are all reproduced verbatim (§7, §16).
+//
+// TODO: paste the exact `contracts/Verifier.sol` body from the target repo and
+// parameterize only the VK constants and the pragma/contract-name/nPublic slots.
+// Do NOT hand-rewrite the pairing math — diff against the deployed contract (§16).
+
+pragma solidity {{PRAGMA}};
+
+library Pairing {
+    // TODO: verbatim Pairing library from contracts/Verifier.sol
+}
+
+contract {{CONTRACT_NAME}} {
+    using Pairing for *;
+
+    uint256 constant SNARK_SCALAR_FIELD =
+        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+
+    // --- VK constants (decimal uint256 literals, substituted from the VK) ---
+    // alfa1 (G1):   {{VK_ALFA1}}
+    // beta2 (G2):   {{VK_BETA2}}
+    // gamma2 (G2):  {{VK_GAMMA2}}
+    // delta2 (G2):  {{VK_DELTA2}}
+    // IC[nPublic+1] (G1[]): {{VK_IC}}
+
+    function verifyProof(bytes memory proof, uint256[{{N_PUBLIC}}] memory input)
+        public
+        view
+        returns (bool)
+    {
+        // TODO: decode proof as uint256[8] (§6b), enforce input[i] < SNARK_SCALAR_FIELD,
+        // compute vk_x, and run the pairing product == 1 (§7).
+        revert("template not rendered");
+    }
+}

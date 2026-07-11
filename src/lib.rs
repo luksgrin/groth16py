@@ -1,0 +1,45 @@
+//! `groth16py` — arkworks-backed Python bindings for the BN254 Groth16 lifecycle.
+//!
+//! This crate is *glue only* (§1.1): every cryptographic capability is delegated to an
+//! existing arkworks / circom-compat crate (§4.1). The modules here handle encoding
+//! conversions, the PyO3 boundary, and the Solidity verifier template.
+//!
+//! Module map (§4):
+//!   - [`encoding`] — snarkjs / Ethereum <-> arkworks conversions (§6)
+//!   - [`vk`]       — VerifyingKey import/export/serialize (§5)
+//!   - [`verify`]   — proof verification, WASM-free (§10)
+//!   - [`witness`]  — witness generation via `ark-circom` (§9)
+//!   - [`prove`]    — proving via `ark-groth16` (§9)
+//!   - [`setup`]    — local single-party setup / ceremony import (§8)
+//!   - [`solidity`] — Solidity verifier emitter (§7)
+
+use pyo3::prelude::*;
+
+pub mod encoding;
+pub mod error;
+pub mod prove;
+pub mod setup;
+pub mod solidity;
+pub mod verify;
+pub mod vk;
+pub mod witness;
+
+/// The compiled extension module, imported by `python/groth16py/__init__.py` as
+/// `groth16py._groth16py`.
+#[pymodule]
+fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // --- classes (§10) ---
+    m.add_class::<vk::VerifyingKey>()?;
+    m.add_class::<verify::Verifier>()?;
+    m.add_class::<setup::ProvingKey>()?;
+
+    // --- module-level functions (§10) ---
+    m.add_function(wrap_pyfunction!(setup::setup, m)?)?;
+    m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
+
+    // --- exception types (§10) ---
+    error::register_exceptions(py, m)?;
+
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    Ok(())
+}
