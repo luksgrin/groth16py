@@ -25,6 +25,9 @@ native = [
     "dep:wasmi",
     "dep:wast",
     "dep:tempfile",
+    "dep:byteorder",
+    "dep:ark-poly",
+    "dep:ark-std",
     "dep:parser",
     "dep:type_analysis",
     "dep:constraint_generation",
@@ -56,6 +59,11 @@ ark-groth16 = { version = "0.5", default-features = false }
 # codegen, no protoc/clang/wasmer), producing .r1cs (for setup) + .wasm (the witness
 # calculator). circom is GPL-3.0, hence this crate's license. Pinned to the rev build-circuit
 # v0.1.1 resolves to, for reproducibility.
+# zkey (ceremony proving-key) import reads snarkjs's section-framed binary; byteorder for
+# the little-endian section framing. ark-poly for the snarkjs QAP reduction (CircomReduction).
+byteorder = { version = "1", optional = true }
+ark-poly = { version = "0.5", optional = true }
+ark-std = { version = "0.5", optional = true }
 wasmi = { version = "0.40", optional = true }
 # circom emits the witness calculator as WAT text (with legacy opcodes like `get_local`);
 # `wast` pinned to the exact version circom uses assembles it to binary wasm — replicating

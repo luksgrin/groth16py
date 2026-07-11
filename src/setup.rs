@@ -8,17 +8,26 @@ use crate::error::{Error, Result};
 use crate::r1cs::{read_r1cs, R1cs, R1csCircuit};
 use crate::vk::VerifyingKey;
 
+/// How a [`ProvingKey`] proves — which QAP reduction + where the constraints come from (§8).
+pub(crate) enum ProvingSource {
+    /// Native single-party setup: prove via `LibsnarkReduction` + the R1CS synthesizer.
+    Native(R1cs),
+    /// Imported snarkjs ceremony `.zkey`: prove via `CircomReduction` + these matrices (§8).
+    #[cfg(feature = "native")]
+    Ceremony(Box<ark_relations::r1cs::ConstraintMatrices<ark_bn254::Fr>>),
+}
+
 /// A Groth16 proving key, opaque across the FFI (§4, §10).
 ///
-/// Holds the `ark_groth16::ProvingKey<Bn254>` **and** the R1CS ([`R1cs`]) so proving can
-/// synthesize the constraint system around a witness without re-reading the `.r1cs` (§9).
-/// When produced by `setup_circom`, it also carries the circuit's `.wasm` witness calculator
-/// so `prove(pk, inputs)` needs nothing else.
+/// Holds the `ark_groth16::ProvingKey<Bn254>` plus how to prove with it ([`ProvingSource`]):
+/// native single-party setup (carries the R1CS) or an imported ceremony CRS (carries the
+/// matrices). When produced by `setup_circom` / `import_zkey(..., circom)`, it also carries
+/// the circuit's `.wasm` witness calculator so `prove(pk, inputs)` needs nothing else.
 #[pyclass(module = "groth16py._groth16py")]
 pub struct ProvingKey {
     pub(crate) pk: ArkProvingKey<Bn254>,
-    pub(crate) r1cs: R1cs,
     pub(crate) wasm: Option<Vec<u8>>,
+    pub(crate) source: ProvingSource,
 }
 
 /// Native single-party Groth16 setup over an in-memory [`R1cs`] (§8). Pure Rust.
@@ -36,7 +45,14 @@ fn setup_inner(r1cs: R1cs, wasm: Option<Vec<u8>>) -> Result<(ProvingKey, Verifyi
     let pk = Groth16::<Bn254>::generate_random_parameters_with_reduction(circuit, &mut rng)
         .map_err(|e| Error::Setup(format!("parameter generation failed: {e}")))?;
     let vk = VerifyingKey::from_ark(&pk.vk);
-    Ok((ProvingKey { pk, r1cs, wasm }, vk))
+    Ok((
+        ProvingKey {
+            pk,
+            wasm,
+            source: ProvingSource::Native(r1cs),
+        },
+        vk,
+    ))
 }
 
 /// Native single-party Groth16 setup over a modern circom `.r1cs` (§8).
@@ -71,5 +87,44 @@ pub fn setup_circom(
     Ok(py.allow_threads(|| -> Result<_> {
         let r1cs = crate::r1cs::parse_r1cs(&compiled.r1cs)?;
         setup_inner(r1cs, Some(compiled.wasm))
+    })?)
+}
+
+/// Import a snarkjs Groth16 ceremony `.zkey` — **the production path** (§8, `native` feature).
+///
+/// Parses the ceremony CRS + verifying key, so proving with the returned `ProvingKey` yields
+/// proofs that verify under the ceremony VK (unlike single-party `setup`/`setup_circom`, which
+/// leak toxic waste). Optionally compile `circom_path` too, so the key carries the `.wasm` and
+/// `prove(pk, inputs)` works in-process; otherwise prove from a witness via `prove_wtns`. The
+/// circuit must be the *same* one the zkey was generated from (matching wire order).
+#[cfg(feature = "native")]
+#[pyfunction]
+#[pyo3(signature = (zkey_path, circom_path = None, link_libraries = Vec::new()))]
+pub fn import_zkey(
+    py: Python<'_>,
+    zkey_path: &str,
+    circom_path: Option<&str>,
+    link_libraries: Vec<String>,
+) -> PyResult<(ProvingKey, VerifyingKey)> {
+    let zkey_bytes =
+        std::fs::read(zkey_path).map_err(|e| Error::Setup(format!("cannot read {zkey_path}: {e}")))?;
+    let wasm = match circom_path {
+        Some(p) => {
+            let links = link_libraries.into_iter().map(std::path::PathBuf::from).collect();
+            Some(crate::compile::compile(p, links)?.wasm)
+        }
+        None => None,
+    };
+    Ok(py.allow_threads(|| -> Result<_> {
+        let (pk, matrices) = crate::zkey::read_zkey(&zkey_bytes)?;
+        let vk = VerifyingKey::from_ark(&pk.vk);
+        Ok((
+            ProvingKey {
+                pk,
+                wasm,
+                source: ProvingSource::Ceremony(Box::new(matrices)),
+            },
+            vk,
+        ))
     })?)
 }

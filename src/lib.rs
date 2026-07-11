@@ -17,6 +17,8 @@
 use pyo3::prelude::*;
 
 #[cfg(feature = "native")]
+pub mod circom_reduction;
+#[cfg(feature = "native")]
 pub mod compile;
 pub mod encoding;
 pub mod error;
@@ -29,6 +31,8 @@ pub mod vk;
 #[cfg(feature = "native")]
 pub mod wasm_witness;
 pub mod witness;
+#[cfg(feature = "native")]
+pub mod zkey;
 
 /// The compiled extension module, imported by `python/groth16py/__init__.py` as
 /// `groth16py._groth16py`.
@@ -47,6 +51,7 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(feature = "native")]
     {
         m.add_function(wrap_pyfunction!(setup::setup_circom, m)?)?;
+        m.add_function(wrap_pyfunction!(setup::import_zkey, m)?)?;
         m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
     }
 

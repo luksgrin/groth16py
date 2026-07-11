@@ -49,6 +49,10 @@ proof = groth16py.prove(pk, {"a": 3, "b": 4})       # witness computed in-proces
 # or, without the circom compiler, prove from a precomputed .wtns witness:
 pk, vk = groth16py.setup("circuit.r1cs")
 proof = groth16py.prove_wtns(pk, "circuit.wtns")
+
+# production path — import a snarkjs ceremony .zkey and prove against it (§8):
+pk, vk = groth16py.import_zkey("circuit.zkey", "circuit.circom")   # verifies under the ceremony VK
+proof = groth16py.prove(pk, inputs)
 ```
 
 ### Native proving: fully in-process, no external tools
@@ -112,7 +116,9 @@ src/
   compile.rs            # in-process circom -> r1cs + wasm (circom crates, native) (§9.1)
   wasm_witness.rs       # circom .wasm run under wasmi, pure Rust (native) (§9.1)
   prove.rs              # proving via ark-groth16 (§9)
-  setup.rs              # local setup (from .r1cs or .circom) / ceremony import (§8)
+  setup.rs              # setup from .r1cs/.circom + import_zkey (ceremony) (§8)
+  zkey.rs               # snarkjs .zkey (ceremony key) parser, native (§8)
+  circom_reduction.rs   # snarkjs QAP reduction for zkey proving, native (§8)
   solidity.rs           # Solidity verifier emitter, 2 styles (§7)
 templates/
   verifier_snarkjs.sol.tmpl   # canonical snarkjs ABI template (§7)
@@ -155,7 +161,7 @@ uv run pytest                    # Python acceptance tests (§11)
 2. **M2** — verification, WASM-free (§10)
 3. **M3** — Solidity emitter (both styles); reproduce `tests/fixtures/Verifier.sol` (§7)
 4. **M4** — witness + prove, fully in-process (circom compiler + wasmi under `native`; `.wtns` reader default) (§9) ✓
-5. **M5** — setup: native single-party from `.r1cs` or `.circom` (§8) ✓
+5. **M5** — setup: native single-party (`.r1cs`/`.circom`) **+ ceremony `.zkey` import** (§8) ✓
 6. **M6** — packaging: abi3 wheels + CI (§13)
 
 M1–M5 are validated end-to-end, including the **real tornado `withdraw` circuit** (ported to

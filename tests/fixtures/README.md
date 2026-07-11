@@ -11,3 +11,8 @@
   by the native in-process path (M4): `setup_circom` compiles it to `.r1cs` + `.wasm` with the
   circom compiler crates, and `prove` runs the `.wasm` under `wasmi` (pure Rust) to compute
   the witness — no external tools, no pre-built artifacts to check in.
+- **`mul.zkey`** — a snarkjs Groth16 ceremony key for `mul.circom` (powers-of-tau → groth16
+  setup → phase-2 contribution). Used by the `import_zkey` test (§8/M5): proving against it
+  yields proofs that verify under its VK.
+- **`mul_vk.json`** — snarkjs's exported `verification_key.json` for `mul.zkey` (modern
+  `vk_alpha_1` spelling); the imported VK must equal it.

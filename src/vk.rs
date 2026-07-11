@@ -17,6 +17,8 @@ struct SnarkjsVk {
     curve: Option<String>,
     #[serde(rename = "nPublic")]
     n_public: usize,
+    // Legacy tornado/websnark spells it `vk_alfa_1`; modern snarkjs spells it `vk_alpha_1`.
+    #[serde(alias = "vk_alpha_1")]
     vk_alfa_1: Vec<String>,
     vk_beta_2: Vec<Vec<String>>,
     vk_gamma_2: Vec<Vec<String>>,

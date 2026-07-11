@@ -16,20 +16,29 @@ use crate::setup::ProvingKey;
 /// Native mode only: the proof verifies against the *matching* VK from the same setup —
 /// **not** against an unrelated deployed verifier (§9.2). Seeds the proving RNG securely (§14).
 pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> {
-    if witness.len() != pk.r1cs.num_wires {
-        return Err(Error::Setup(format!(
-            "witness has {} wires, R1CS expects {}",
-            witness.len(),
-            pk.r1cs.num_wires
-        )));
-    }
-    let circuit = R1csCircuit {
-        r1cs: pk.r1cs.clone(),
-        witness: Some(witness),
+    let proof = match &pk.source {
+        crate::setup::ProvingSource::Native(r1cs) => {
+            if witness.len() != r1cs.num_wires {
+                return Err(Error::Setup(format!(
+                    "witness has {} wires, R1CS expects {}",
+                    witness.len(),
+                    r1cs.num_wires
+                )));
+            }
+            let circuit = R1csCircuit {
+                r1cs: r1cs.clone(),
+                witness: Some(witness),
+            };
+            let mut rng = rand::thread_rng();
+            Groth16::<Bn254>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
+                .map_err(|e| Error::Setup(format!("proving failed: {e}")))?
+        }
+        // Imported ceremony CRS: prove with snarkjs's QAP reduction (§8).
+        #[cfg(feature = "native")]
+        crate::setup::ProvingSource::Ceremony(matrices) => {
+            crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
+        }
     };
-    let mut rng = rand::thread_rng();
-    let proof = Groth16::<Bn254>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
-        .map_err(|e| Error::Setup(format!("proving failed: {e}")))?;
     Ok(proof_to_eth_bytes(&proof.a, &proof.b, &proof.c))
 }
 

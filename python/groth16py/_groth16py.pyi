@@ -51,6 +51,16 @@ def setup_circom(
 
     Only present in a `native`-feature build (bundled in the published wheels)."""
 
+def import_zkey(
+    zkey_path: str, circom_path: str | None = ..., link_libraries: list[str] = ...
+) -> tuple[ProvingKey, VerifyingKey]:
+    """Import a snarkjs Groth16 ceremony `.zkey` — the production path (§8). Proving with the
+    returned key yields proofs that verify under the ceremony VK (no toxic waste). Pass
+    `circom_path` to also compile the circuit so `prove(pk, inputs)` works in-process;
+    otherwise use `prove_wtns`. The circuit must match the one the zkey was generated from.
+
+    Only present in a `native`-feature build (bundled in the published wheels)."""
+
 def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
     """Prove from a precomputed `.wtns` witness (snarkjs/circom format); returns the
     Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.

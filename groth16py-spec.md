@@ -172,9 +172,14 @@ The `bytes`-style contract:
 
 ## 8. Setup
 
-- **Import mode:** parse an existing snarkjs VK (compat) or a ceremony-produced key → arkworks `VerifyingKey`/`ProvingKey`. This is the production path.
-- **Native single-party setup:** `ark-groth16` parameter generation over the R1CS ingested by `ark-circom`. **Label clearly as non-ceremony, unsafe for production funds** (leaks toxic waste). For real deployments, import ceremony output.
-- Requires modern circom `.r1cs` (legacy `withdraw.json` unsupported for setup).
+- **Import mode (production path) — implemented:** `import_zkey(zkey_path, circom?)` parses a
+  snarkjs Groth16 `.zkey` into the ceremony CRS (`ark_groth16::ProvingKey`) + `VerifyingKey`
+  (`zkey.rs`), and proves against it with snarkjs's QAP reduction (`circom_reduction.rs`), so
+  proofs verify under the ceremony VK. The zkey's field elements are in Montgomery form
+  (`Fq::new_unchecked`). A snarkjs `verification_key.json` is also importable for verify/emit
+  via `VerifyingKey.from_snarkjs` (accepts both `vk_alfa_1` and `vk_alpha_1`).
+- **Native single-party setup:** `ark-groth16` parameter generation over the R1CS. **Non-ceremony, unsafe for production funds** (leaks toxic waste). For real deployments, import ceremony output.
+- Setup needs a modern circom `.r1cs` (via `setup`) or the `.circom` source (via `setup_circom`); legacy `withdraw.json` is unsupported.
 
 ---
 
@@ -306,7 +311,7 @@ CI runs 1–5 without Node; 6 gated behind a modern-circom job.
 2. **M2 — Verification** (§10 verify; WASM-free): verify existing proofs in Python. *Exit:* §11.3.
 3. **M3 — Solidity emitter** (§7): reproduce `contracts/Verifier.sol`; on-chain parity. *Exit:* §11.2, §11.4.
 4. **M4 — Witness + prove** (§9, via `ark-circom`): native proving to eth `bytes`. *Exit:* §11.6 prove half.
-5. **M5 — Setup** (§8): native single-party setup + ceremony import. *Exit:* §11.6 end-to-end.
+5. **M5 — Setup** (§8): native single-party setup ✓ + ceremony `.zkey` import ✓ (validated against a snarkjs-generated key). *Exit:* §11.6 end-to-end.
 6. **M6 — Packaging** (§13): abi3 wheels + wasmer-backend matrix, stubs, CI. *Exit:* `pip install` on all targets; full §11 in CI.
 
 M1–M3 deliver verifier construction + verification (no WASM, no redeploy). M4–M5 deliver witness/prove/setup and imply deploying the library-generated verifier once.

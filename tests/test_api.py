@@ -202,6 +202,29 @@ def test_native_circom_end_to_end():
         groth16py.prove(pk, {"a": 3})
 
 
+@pytest.mark.skipif(
+    not hasattr(groth16py, "import_zkey"),
+    reason="ceremony zkey import needs the `native` feature",
+)
+def test_import_zkey_ceremony():
+    """§8 — import a snarkjs ceremony .zkey, prove against its CRS, verify under its VK.
+    The zkey fixture was produced by snarkjs (powersoftau -> groth16 setup -> contribute)."""
+    pk, vk = groth16py.import_zkey(str(FIXTURES / "mul.zkey"), str(FIXTURES / "mul.circom"))
+    assert vk.n_public == 1
+
+    proof = groth16py.prove(pk, {"a": 3, "b": 4})
+    ver = groth16py.Verifier(vk)
+    assert ver.verify(proof, [12]) is True  # proves against the ceremony CRS (CircomReduction)
+    assert ver.verify(proof, [11]) is False
+
+    # The imported VK must equal snarkjs's own exported verification_key.json (modern
+    # `vk_alpha_1` spelling), confirming byte-correct zkey parsing.
+    snark_vk = groth16py.VerifyingKey.from_snarkjs_file(str(FIXTURES / "mul_vk.json"))
+    assert _constants(vk.to_solidity(style="bytes")) == _constants(
+        snark_vk.to_solidity(style="bytes")
+    )
+
+
 def test_to_solidity_styles():
     """§7 — both "snarkjs" (default) and "bytes" render; unknown style raises."""
     vk = _vk()
