@@ -51,6 +51,17 @@ pub fn fr_from_dec_str(s: &str) -> Result<Fr> {
     Ok(Fr::from(n))
 }
 
+/// Convert a `BigUint` (e.g. a Python int public input) into `Fr`, rejecting `>= r`
+/// (§6 field bound).
+pub fn fr_from_biguint(n: BigUint) -> Result<Fr> {
+    if n >= modulus_r() {
+        return Err(Error::Encoding(format!(
+            "public input {n} >= SNARK_SCALAR_FIELD (field bound, §6)"
+        )));
+    }
+    Ok(Fr::from(n))
+}
+
 /// Parse a snarkjs decimal-string base-field element into `Fq`, rejecting `>= q`.
 pub fn fq_from_dec_str(s: &str) -> Result<Fq> {
     let n = BigUint::from_str(s.trim())

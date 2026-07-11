@@ -22,7 +22,8 @@ native = ["dep:circom-witnesscalc"]
 
 [dependencies]
 # --- Python bindings / packaging (§4.1) ---
-pyo3 = { version = "0.22", features = ["abi3-py39"] }
+# `num-bigint` bridges Python ints <-> num_bigint::BigUint for public inputs (§10).
+pyo3 = { version = "0.22", features = ["abi3-py39", "num-bigint"] }
 
 # --- BN254 curve, fields, pairing (§4.1) ---
 ark-bn254 = "0.4"
