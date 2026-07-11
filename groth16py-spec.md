@@ -286,7 +286,7 @@ M1–M3 deliver verifier construction + verification (no WASM, no redeploy). M4�
 
 ## 16. Open questions / risks
 - **Encoding conventions:** `encoding.rs` owns the snarkjs/Ethereum ⇄ arkworks conversions outright (no `ark-circom`); the Fp2 swap/endianness must be pinned down by the §11.1 round-trips. `encoding.rs` is the sole source of truth.
-- **`circom-witnesscalc` graph pipeline:** confirm the crate's API/version and that its `build-circuit` graph-artifact step reproduces the witness the deployed setup expects; validate against a known-good proof early. (Pure Rust, so no wasmer wheel-portability problem — that draft risk is designed out, §13.)
+- **`circom-witnesscalc` graph pipeline:** pinned at `0.3` (latest). Confirm its `build-circuit` graph-artifact step reproduces the witness the deployed setup expects; validate against a known-good proof early. (Pure Rust, so no wasmer wheel-portability problem — that draft risk is designed out, §13.)
 - **Legacy vs modern artifacts:** verify/verifier-export need only VK+proofs (convertible); witness/setup need a modern circom recompile of `withdraw.circom`. Confirm the recompiled circuit yields the same constraints (so the emitted verifier can match) or accept the one-time redeploy.
 - **`groth` vs `groth16` protocol string:** accept both on import; the BN254 Groth16 group elements are identical.
 - **Pairing sign/order:** match `contracts/Verifier.sol`'s negate-`A` and pairing ordering precisely in the emitter; diff against the deployed contract, don't assume.
