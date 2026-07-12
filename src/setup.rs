@@ -33,6 +33,22 @@ pub struct ProvingKey {
     pub(crate) source: ProvingSource,
 }
 
+/// Persistence (§8 B1): save/reload a proving key across process runs without recompiling.
+#[cfg(feature = "native")]
+#[pymethods]
+impl ProvingKey {
+    /// Serialize this proving key (CRS + `.wasm` + constraints) to `path`.
+    pub fn save(&self, path: &str) -> PyResult<()> {
+        Ok(crate::persist::save_pk(self, path)?)
+    }
+
+    /// Load a proving key previously written by `save`.
+    #[staticmethod]
+    pub fn load(path: &str) -> PyResult<Self> {
+        Ok(crate::persist::load_pk(path)?)
+    }
+}
+
 /// Native single-party Groth16 setup over an in-memory [`R1cs`] (§8). Pure Rust.
 pub fn setup_from_r1cs(r1cs: R1cs) -> Result<(ProvingKey, VerifyingKey)> {
     setup_inner(r1cs, None)

@@ -26,6 +26,13 @@ class VerifyingKey:
     ) -> str:
         """Emit a Solidity verifier. `style` is "snarkjs" (canonical, default) or
         "bytes" (websnark/tornado `verifyProof(bytes, uint256[N])`)."""
+    def save(self, path: str) -> None:
+        """Serialize this VK to a file (arkworks CanonicalSerialize); round-trips with `load`."""
+    @staticmethod
+    def load(path: str) -> "VerifyingKey":
+        """Load a VK written by `save`."""
+    def to_json(self) -> str:
+        """Export as a snarkjs `verification_key.json` string (inverse of `from_snarkjs`)."""
 
 class Verifier:
     """Prepared verifier over a `VerifyingKey` — WASM-free (§9.1, §10)."""
@@ -35,7 +42,15 @@ class Verifier:
     def verify_snarkjs(self, proof_json: str, public_json: str) -> bool: ...
 
 class ProvingKey:
-    """Opaque Groth16 proving key, carrying the R1CS for proving (§8)."""
+    """Opaque Groth16 proving key, carrying the R1CS/matrices (and optionally the `.wasm`)
+    for proving (§8)."""
+
+    def save(self, path: str) -> None:
+        """Serialize this proving key (CRS + `.wasm` + constraints) to a file, to reuse it in
+        a later process without recompiling/re-importing (§8 B1). Native-feature build only."""
+    @staticmethod
+    def load(path: str) -> "ProvingKey":
+        """Load a proving key written by `save`. Native-feature build only."""
 
 def setup(r1cs_path: str) -> tuple[ProvingKey, VerifyingKey]:
     """Native single-party setup from a circom `.r1cs` — UNSAFE for production funds

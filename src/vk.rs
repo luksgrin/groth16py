@@ -1,6 +1,7 @@
 //! `VerifyingKey`: import / export / serialize (§5, §10).
 
 use ark_bn254::{Bn254, G1Affine, G2Affine};
+use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use pyo3::prelude::*;
 use serde::Deserialize;
 
@@ -82,6 +83,43 @@ impl VerifyingKey {
     pub fn to_solidity(&self, pragma: &str, contract_name: &str, style: &str) -> PyResult<String> {
         let style = crate::solidity::Style::parse(style)?;
         Ok(crate::solidity::render(self, pragma, contract_name, style)?)
+    }
+
+    /// Serialize this VK to a file (arkworks `CanonicalSerialize`), to pin/reproduce it across
+    /// runs (§8 B2). Round-trips with [`Self::load`].
+    pub fn save(&self, path: &str) -> PyResult<()> {
+        let mut bytes = Vec::new();
+        self.to_ark()
+            .serialize_uncompressed(&mut bytes)
+            .map_err(|e| Error::Encoding(format!("VK serialize: {e}")))?;
+        std::fs::write(path, bytes).map_err(|e| Error::Encoding(format!("VK write {path}: {e}")))?;
+        Ok(())
+    }
+
+    /// Load a VK previously written by [`Self::save`].
+    #[staticmethod]
+    pub fn load(path: &str) -> PyResult<Self> {
+        let bytes =
+            std::fs::read(path).map_err(|e| Error::Encoding(format!("VK read {path}: {e}")))?;
+        let ark = ark_groth16::VerifyingKey::<Bn254>::deserialize_uncompressed(&bytes[..])
+            .map_err(|e| Error::Encoding(format!("VK deserialize: {e}")))?;
+        Ok(VerifyingKey::from_ark(&ark))
+    }
+
+    /// Export this VK as snarkjs `verification_key.json` (§5) — the inverse of `from_snarkjs`.
+    pub fn to_json(&self) -> PyResult<String> {
+        use crate::encoding::{g1_to_snarkjs, g2_to_snarkjs};
+        let v = serde_json::json!({
+            "protocol": "groth16",
+            "curve": "bn128",
+            "nPublic": self.n_public,
+            "vk_alpha_1": g1_to_snarkjs(&self.alpha_1),
+            "vk_beta_2": g2_to_snarkjs(&self.beta_2),
+            "vk_gamma_2": g2_to_snarkjs(&self.gamma_2),
+            "vk_delta_2": g2_to_snarkjs(&self.delta_2),
+            "IC": self.ic.iter().map(g1_to_snarkjs).collect::<Vec<_>>(),
+        });
+        Ok(v.to_string())
     }
 }
 

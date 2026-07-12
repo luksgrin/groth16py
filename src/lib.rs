@@ -24,6 +24,8 @@ pub mod encoding;
 pub mod error;
 #[cfg(feature = "native")]
 pub mod legacy;
+#[cfg(feature = "native")]
+pub mod persist;
 pub mod prove;
 pub mod r1cs;
 pub mod setup;

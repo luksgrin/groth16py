@@ -202,6 +202,31 @@ def test_native_circom_end_to_end():
         groth16py.prove(pk, {"a": 3})
 
 
+def test_vk_persistence(tmp_path):
+    """§8 B2 — VK save/load round-trips, and to_json is the inverse of from_snarkjs."""
+    vk = _vk()
+    vk.save(str(tmp_path / "vk.bin"))
+    loaded = groth16py.VerifyingKey.load(str(tmp_path / "vk.bin"))
+    assert _constants(vk.to_solidity()) == _constants(loaded.to_solidity())
+    reparsed = groth16py.VerifyingKey.from_snarkjs(vk.to_json())
+    assert _constants(vk.to_solidity()) == _constants(reparsed.to_solidity())
+
+
+@pytest.mark.skipif(
+    not hasattr(groth16py, "setup_circom"),
+    reason="proving-key persistence needs the `native` feature",
+)
+def test_pk_persistence(tmp_path):
+    """§8 B1 — save a proving key, reload it in-place, and prove from the loaded key with no
+    recompile (the .wasm + matrices round-trip)."""
+    pk, vk = groth16py.setup_circom(str(FIXTURES / "mul.circom"))
+    pk.save(str(tmp_path / "pk.bin"))
+    loaded = groth16py.ProvingKey.load(str(tmp_path / "pk.bin"))
+    proof = groth16py.prove(loaded, {"a": 3, "b": 4})
+    assert groth16py.Verifier(vk).verify(proof, [12]) is True
+    assert groth16py.Verifier(vk).verify(proof, [13]) is False
+
+
 @pytest.mark.skipif(
     not hasattr(groth16py, "import_zkey"),
     reason="ceremony zkey import needs the `native` feature",
