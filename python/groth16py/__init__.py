@@ -35,8 +35,20 @@ __all__ = [
 # `prove(pk, inputs)`) are present when the extension is built with the `native` feature
 # (circom compiler crates + wasmi). Bundled in the published wheels.
 try:  # pragma: no cover
-    from ._groth16py import import_zkey, prove, setup_circom  # noqa: F401
+    from ._groth16py import (  # noqa: F401
+        import_snarkjs_pk,
+        import_websnark_pk,
+        import_zkey,
+        prove,
+        setup_circom,
+    )
 
-    __all__ += ["setup_circom", "import_zkey", "prove"]
+    __all__ += [
+        "setup_circom",
+        "import_zkey",
+        "import_snarkjs_pk",
+        "import_websnark_pk",
+        "prove",
+    ]
 except ImportError:  # pragma: no cover
     pass

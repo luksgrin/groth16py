@@ -40,6 +40,7 @@ pub fn prove_ceremony(
     .map_err(|e| Error::Setup(format!("ceremony proving failed: {e}")))
 }
 
+
 /// snarkjs's witness map: it precomputes the Lagrange form of the powers-of-tau bases in a
 /// domain twice as large; the witness map is the odd coefficients of `(AB - C)` there.
 pub struct CircomReduction;

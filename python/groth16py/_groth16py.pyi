@@ -61,6 +61,30 @@ def import_zkey(
 
     Only present in a `native`-feature build (bundled in the published wheels)."""
 
+def import_websnark_pk(
+    bin_path: str, vk_json_path: str, circuit_json_path: str
+) -> tuple[ProvingKey, VerifyingKey]:
+    """Import the DEPLOYED websnark binary proving key (`withdraw_proving_key.bin`, Montgomery
+    form) + its VK JSON + the circuit JSON (for the setup-independent constraint matrices).
+    The reconstructed VK matches the deployed `Verifier.sol` exactly.
+
+    NOTE: proving with the returned key is not yet supported — the legacy websnark setup uses a
+    QAP/H reduction that neither libsnark nor snarkjs matches (a websnark-specific reduction is
+    required). The import is validated for verification and VK/Solidity export.
+
+    Only present in a `native`-feature build."""
+
+def import_snarkjs_pk(
+    pk_json_path: str, vk_json_path: str
+) -> tuple[ProvingKey, VerifyingKey]:
+    """Import a legacy snarkjs 0.1.x `"groth"` proving key JSON + its VK JSON.
+
+    NOTE: the committed `withdraw_proving_key.json` is a DIFFERENT trusted setup than the
+    deployed verifier (its VK components don't match) — use `import_websnark_pk` with the
+    `.bin` for the deployed setup. Proving is also pending a websnark-specific reduction.
+
+    Only present in a `native`-feature build."""
+
 def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
     """Prove from a precomputed `.wtns` witness (snarkjs/circom format); returns the
     Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.

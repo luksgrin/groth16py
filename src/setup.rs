@@ -15,6 +15,9 @@ pub(crate) enum ProvingSource {
     /// Imported snarkjs ceremony `.zkey`: prove via `CircomReduction` + these matrices (§8).
     #[cfg(feature = "native")]
     Ceremony(Box<ark_relations::r1cs::ConstraintMatrices<ark_bn254::Fr>>),
+    /// Imported legacy websnark/snarkjs-0.1.x key: prove via the default `LibsnarkReduction`.
+    #[cfg(feature = "native")]
+    Legacy(Box<ark_relations::r1cs::ConstraintMatrices<ark_bn254::Fr>>),
 }
 
 /// A Groth16 proving key, opaque across the FFI (§4, §10).
@@ -123,6 +126,73 @@ pub fn import_zkey(
                 pk,
                 wasm,
                 source: ProvingSource::Ceremony(Box::new(matrices)),
+            },
+            vk,
+        ))
+    })?)
+}
+
+/// Import a legacy snarkjs 0.1.x `"groth"` proving key (`withdraw_proving_key.json`) + its
+/// verification key (§8, `native` feature) — for generating proofs the **already-deployed**
+/// Tornado verifier accepts, no redeploy. Returns a `ProvingKey` (no `.wasm`); prove via
+/// `prove_wtns` with a legacy-order witness (`.wtns`).
+#[cfg(feature = "native")]
+#[pyfunction]
+pub fn import_snarkjs_pk(
+    py: Python<'_>,
+    pk_json_path: &str,
+    vk_json_path: &str,
+) -> PyResult<(ProvingKey, VerifyingKey)> {
+    let pk_json = std::fs::read_to_string(pk_json_path)
+        .map_err(|e| Error::Setup(format!("cannot read {pk_json_path}: {e}")))?;
+    let vk_json = std::fs::read_to_string(vk_json_path)
+        .map_err(|e| Error::Setup(format!("cannot read {vk_json_path}: {e}")))?;
+    Ok(py.allow_threads(|| -> Result<_> {
+        let (pk, matrices) = crate::legacy::import_legacy_pk(&pk_json, &vk_json)?;
+        let vk = VerifyingKey::from_ark(&pk.vk);
+        Ok((
+            ProvingKey {
+                pk,
+                wasm: None,
+                source: ProvingSource::Legacy(Box::new(matrices)),
+            },
+            vk,
+        ))
+    })?)
+}
+
+/// Import the **deployed** websnark binary proving key (`withdraw_proving_key.bin`) — the
+/// setup the on-chain verifier was generated from (§8, `native` feature). Field elements are in
+/// Montgomery form; the point-at-infinity is encoded as `(0, 1)`. Needs the deployed VK JSON
+/// (for the verifying key) and the circuit JSON (`withdraw.json`, for the setup-independent
+/// constraint matrices). The reconstructed VK matches the deployed `Verifier.sol` exactly.
+///
+/// **Proving is not yet supported** (`prove_wtns` returns an error): the legacy websnark setup
+/// uses a QAP/H reduction that neither libsnark nor snarkjs matches — a websnark-specific
+/// reduction (H = the top-N coefficients of A·B on a 2N domain, no input rows) is required. The
+/// import is validated for verification and VK/Solidity export.
+#[cfg(feature = "native")]
+#[pyfunction]
+pub fn import_websnark_pk(
+    py: Python<'_>,
+    bin_path: &str,
+    vk_json_path: &str,
+    circuit_json_path: &str,
+) -> PyResult<(ProvingKey, VerifyingKey)> {
+    let bin = std::fs::read(bin_path)
+        .map_err(|e| Error::Setup(format!("cannot read {bin_path}: {e}")))?;
+    let vk_json = std::fs::read_to_string(vk_json_path)
+        .map_err(|e| Error::Setup(format!("cannot read {vk_json_path}: {e}")))?;
+    let circuit_json = std::fs::read_to_string(circuit_json_path)
+        .map_err(|e| Error::Setup(format!("cannot read {circuit_json_path}: {e}")))?;
+    Ok(py.allow_threads(|| -> Result<_> {
+        let (pk, matrices) = crate::legacy::import_websnark_bin(&bin, &vk_json, &circuit_json)?;
+        let vk = VerifyingKey::from_ark(&pk.vk);
+        Ok((
+            ProvingKey {
+                pk,
+                wasm: None,
+                source: ProvingSource::Legacy(Box::new(matrices)),
             },
             vk,
         ))

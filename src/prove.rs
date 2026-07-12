@@ -38,6 +38,20 @@ pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> 
         crate::setup::ProvingSource::Ceremony(matrices) => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
+        // Imported legacy websnark/snarkjs-0.1.x CRS. The importer + VK reconstruction are
+        // validated, but proving needs a websnark-specific QAP reduction (its H is the top-N
+        // coefficients of A·B on a 2N domain, no input rows) — neither arkworks reduction
+        // matches, so this is not yet supported (WIP). See src/legacy.rs.
+        #[cfg(feature = "native")]
+        crate::setup::ProvingSource::Legacy(_) => {
+            let _ = &pk.pk;
+            return Err(Error::Setup(
+                "legacy websnark proving is not yet supported: it needs a websnark-specific QAP \
+                 reduction (neither libsnark nor snarkjs matches). The imported key is validated \
+                 for verification and VK/Solidity export."
+                    .into(),
+            ));
+        }
     };
     Ok(proof_to_eth_bytes(&proof.a, &proof.b, &proof.c))
 }

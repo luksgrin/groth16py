@@ -22,6 +22,8 @@ pub mod circom_reduction;
 pub mod compile;
 pub mod encoding;
 pub mod error;
+#[cfg(feature = "native")]
+pub mod legacy;
 pub mod prove;
 pub mod r1cs;
 pub mod setup;
@@ -52,6 +54,8 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     {
         m.add_function(wrap_pyfunction!(setup::setup_circom, m)?)?;
         m.add_function(wrap_pyfunction!(setup::import_zkey, m)?)?;
+        m.add_function(wrap_pyfunction!(setup::import_snarkjs_pk, m)?)?;
+        m.add_function(wrap_pyfunction!(setup::import_websnark_pk, m)?)?;
         m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
     }
 
