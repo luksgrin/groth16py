@@ -2,15 +2,15 @@
 
 A **general**, [arkworks](https://arkworks.rs)-backed Python library for the **BN254
 Groth16** lifecycle — setup, witness generation, prove, verify, and Solidity verifier
-export — in **pure Rust**, with **no Node.js** and **no wasmer/V8** at install or run time.
+export in **pure Rust**.
 
 Not tied to any one circuit: the number of public inputs, the VK, and the circuit inputs
 are all general. It spans **both** Groth16 generations — the modern circom-2 / snarkjs-ceremony
 stack **and** the legacy circom-1 / snarkjs-0.1.x / websnark stack — so it can generate a proof
-that an **already-deployed** legacy verifier accepts, with no redeploy and no Node. The tornado
-`withdraw` circuit is the driving example.
+that an **already-deployed** legacy verifier accepts, with no redeploy and no Node. The [tornado
+`withdraw` circuit](https://github.com/tornadocash/tornado-core/blob/master/circuits/withdraw.circom) is the driving example.
 
-**Guiding principle — composition, not reimplementation:** almost every capability maps to an
+Almost every capability maps to an
 existing arkworks / circom crate; this repo is *glue* — PyO3 bindings, encoding adapters, and a
 Solidity template. The one deliberate exception is legacy proving, where no maintained crate
 exists (see [the toolchain landscape](#the-toolchain-landscape)).
@@ -104,7 +104,7 @@ both generations and bridges the encodings, so you can meet an existing deployme
 | **snarkjs** (modern) | modern | ceremony / prove / verify | `.zkey` (Montgomery binary); `CircomReduction` QAP |
 | **arkworks** | — | the crypto core groth16py is built on | native two-adic root of unity = generator **g=5** |
 
-The classic legacy pipeline (Tornado): `circom-1` compiles → `snarkjs setup` makes the
+The classic legacy pipeline (followed for example by [Tornado](https://github.com/tornadocash/tornado-core)): `circom-1` compiles → `snarkjs setup` makes the
 proving/verification keys → `websnark buildpkey` re-encodes the PK JSON to `.bin` → the browser
 `websnark` prover proves → `snarkjs generateverifier` emits `Verifier.sol`.
 
@@ -200,16 +200,6 @@ BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
   with the Fp2 word order. Reproduces a deployed tornado verifier's constants byte-for-byte.
 
 
-## Documentation
-
-- **Rust** — `cargo doc --features native --no-deps` (→ `target/doc/groth16py/index.html`).
-- **Python** — `uv run pdoc groth16py -o docs/python` (reads the compiled module's docstrings).
-
-Both are built and uploaded as artifacts by the `docs` workflow. The crate is **not on
-crates.io / docs.rs**: the `native` feature depends on circom's compiler crates by git rev,
-which crates.io rejects — so docs are built from source here.
-
-
 ## Potential improvements
 
 - **Faster / cached witness generation.** Both witness backends are pure-Rust interpreters, so
@@ -218,15 +208,8 @@ which crates.io rejects — so docs are built from source here.
   circuit JSON on every call). Caching the parsed circuit / `.r1cs` / `.wasm` (or a JIT backend)
   would cut this; `prove_wtns` with an externally-computed witness is the escape hatch when
   latency matters.
-- **More curves / proving systems.** BN254 Groth16 only, by design — BLS12-381, or PLONK/Halo2,
-  would be additive.
 - **Proof/VK interop formats.** Proofs are emitted as the Ethereum `bytes` blob; a snarkjs-JSON
   proof + `publicSignals` export (and its inverse) would round out interop.
-- **Cross-platform wheels.** The manylinux/macOS/Windows matrix is written but only locally
-  validated — the circom + boa crates building on **Windows** is the main unknown to confirm on CI.
-- **On-chain parity for *native* proofs.** The legacy path is anvil-verified against the deployed
-  verifier; deploying a freshly set-up verifier and checking a *native* (circom-2) proof on-chain
-  would close the same loop for new deployments.
 - **Ergonomics.** Richer input types (hex/decimal strings, not just ints), a fully-typed inputs
   mapping in the stubs, and finer-grained error messages.
 
