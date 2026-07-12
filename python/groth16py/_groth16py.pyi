@@ -91,11 +91,14 @@ def import_websnark_pk(
 def import_snarkjs_pk(
     pk_json_path: str, vk_json_path: str
 ) -> tuple[ProvingKey, VerifyingKey]:
-    """Import a legacy snarkjs 0.1.x `"groth"` proving key JSON + its VK JSON.
+    """Import a legacy snarkjs 0.1.x `"groth"` proving key JSON + its VK JSON. Proving
+    auto-detects the CRS's FFT domain (snarkjs g=5 vs websnark g=7), so proofs verify under
+    the imported key's own VK; prove via `prove_wtns` with a legacy-order witness.
 
-    NOTE: the committed `withdraw_proving_key.json` is a DIFFERENT trusted setup than the
-    deployed verifier (its VK components don't match) — use `import_websnark_pk` with the
-    `.bin` for the deployed setup. Proving is also pending a websnark-specific reduction.
+    NOTE: a snarkjs `groth` proving-key JSON is self-consistent with its *own* VK. Tornado's
+    committed `withdraw_proving_key.json` is an orphaned setup (different from the deployed
+    verifier, and a `groth` PK JSON carries no `vk_gamma_2`/`IC` to rebuild a full VK) — to
+    target the deployed verifier, use `import_websnark_pk` with the deployed `.bin`.
 
     Only present in a `native`-feature build."""
 

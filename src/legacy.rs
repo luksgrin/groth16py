@@ -5,9 +5,9 @@
 //! proofs can be generated for the **already-deployed** legacy verifier without a redeploy.
 //!
 //! Unlike the modern `.zkey` (Montgomery-form binary, see [`crate::zkey`]), this format is
-//! JSON with **decimal strings in standard form** — G1 as `[x, y, z]`, G2 as
-//! `[[x0,x1],[y0,y1],[z0,z1]]` — so parsing reuses the plain field decoders. Proving uses the
-//! same snarkjs QAP reduction as the ceremony path ([`crate::circom_reduction`]).
+//! JSON with **decimal strings in standard form**, points in *projective* coordinates — G1 as
+//! `[x, y, z]`, G2 as `[[x0,x1],[y0,y1],[z0,z1]]` (`z==0` ⇒ infinity). Proving goes through the
+//! manual g=7/g=5 prover ([`crate::websnark`]), which auto-detects the CRS's FFT domain.
 
 use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ff::Zero;
@@ -59,16 +59,29 @@ fn g1(v: &Value) -> Result<G1Affine> {
     Ok(G1Affine::new_unchecked(x, y))
 }
 
-/// snarkjs G2 `[[x0,x1],[y0,y1],[z0,z1]]` — `(c0,c1)` order (matches `Fq2::new`).
+/// snarkjs G2 `[[x0,x1],[y0,y1],[z0,z1]]` — `(c0,c1)` order (matches `Fq2::new`). The points
+/// are projective: infinity is `z==0` (encoded as `x=[0,0], y=[1,0], z=[0,0]`), real points
+/// have `z=[1,0]`. Key on `z` (as `g1` does) — infinity's `y=[1,0]` is *not* zero, so an
+/// `x&&y == 0` test would wrongly build an off-curve point for it.
 fn g2(v: &Value) -> Result<G2Affine> {
     let a = as_arr(v, "G2")?;
     if a.len() < 2 {
         return Err(Error::Setup("legacy pk: G2 needs [[x0,x1],[y0,y1],..]".into()));
     }
+    if a.len() >= 3 {
+        let zs = as_arr(&a[2], "G2.z")?;
+        let z_zero = zs
+            .iter()
+            .all(|z| z.as_str().map(|s| s.trim() == "0").unwrap_or(false));
+        if z_zero {
+            return Ok(G2Affine::identity());
+        }
+    }
     let xs = as_arr(&a[0], "G2.x")?;
     let ys = as_arr(&a[1], "G2.y")?;
     let x = Fq2::new(fq(as_str(&xs[0], "G2.x0")?)?, fq(as_str(&xs[1], "G2.x1")?)?);
     let y = Fq2::new(fq(as_str(&ys[0], "G2.y0")?)?, fq(as_str(&ys[1], "G2.y1")?)?);
+    // Fallback for VK-JSON G2s written in affine form (no z): treat (0,0) as infinity.
     if x.is_zero() && y.is_zero() {
         return Ok(G2Affine::identity());
     }
@@ -334,7 +347,12 @@ fn build_matrices(
 
     let (a, na) = transpose(pols_a, "polsA")?;
     let (b, nb) = transpose(pols_b, "polsB")?;
-    let num_constraints = na.max(nb);
+    // snarkjs `setup_groth` appends `nPublic+1` input-consistency rows to `polsA` at
+    // `[nConstraints, nConstraints+nPublic]` (setup_groth.js §"add ... input_i*0=0"). Drop them:
+    // arkworks' `ConstraintMatrices` holds only the real R1CS constraints, and `compute_h`
+    // re-appends the instance rows itself (matching the `.bin`/circuit-constraints path).
+    let total = na.max(nb);
+    let num_constraints = total.saturating_sub(n_public + 1).max(nb);
     let mut a = a;
     let mut b = b;
     a.resize(num_constraints, Vec::new());

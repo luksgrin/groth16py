@@ -15,7 +15,8 @@ pub(crate) enum ProvingSource {
     /// Imported snarkjs ceremony `.zkey`: prove via `CircomReduction` + these matrices (§8).
     #[cfg(feature = "native")]
     Ceremony(Box<ark_relations::r1cs::ConstraintMatrices<ark_bn254::Fr>>),
-    /// Imported legacy websnark/snarkjs-0.1.x key: prove via the default `LibsnarkReduction`.
+    /// Imported legacy websnark/snarkjs-0.1.x key: prove via the manual g=7/g=5 prover
+    /// ([`crate::websnark`]), which auto-detects the CRS's FFT domain.
     #[cfg(feature = "native")]
     Legacy(Box<ark_relations::r1cs::ConstraintMatrices<ark_bn254::Fr>>),
 }
@@ -148,10 +149,14 @@ pub fn import_zkey(
     })?)
 }
 
-/// Import a legacy snarkjs 0.1.x `"groth"` proving key (`withdraw_proving_key.json`) + its
-/// verification key (§8, `native` feature) — for generating proofs the **already-deployed**
-/// Tornado verifier accepts, no redeploy. Returns a `ProvingKey` (no `.wasm`); prove via
-/// `prove_wtns` with a legacy-order witness (`.wtns`).
+/// Import a legacy snarkjs 0.1.x `"groth"` proving key (JSON, `[x,y,z]` projective, standard-form
+/// decimals) + its verification key (§8, `native` feature). Returns a `ProvingKey` (no `.wasm`);
+/// prove via `prove_wtns` with a legacy-order witness (`.wtns`). The prover auto-detects the
+/// CRS's FFT domain (snarkjs g=5 vs websnark g=7), so proofs verify under the key's own VK.
+///
+/// NOTE: this is a *self-consistent* import — a proof verifies against the imported key's VK. To
+/// target the **already-deployed** Tornado verifier (a different, orphaned setup), use
+/// `import_websnark_pk` with the deployed `.bin`.
 #[cfg(feature = "native")]
 #[pyfunction]
 pub fn import_snarkjs_pk(
