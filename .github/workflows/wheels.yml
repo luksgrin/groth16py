@@ -1,11 +1,13 @@
 name: wheels
 
-# Manual-only (workflow_dispatch): build the abi3 wheel matrix + sdist, and optionally
-# publish to PyPI. abi3-py39 -> one wheel per platform, works across CPython >= 3.9.
-# Wheels bundle the `native` feature (circom-2 compiler crates + wasmi + the boa JS engine for
-# the legacy circom-1 path) plus the vendored circomlibs/sources — all pure Rust, no protoc,
-# clang, wasmer, or Node — so everything just cross-compiles.
+# Builds the abi3 wheel matrix + sdist. Triggered by pushing a `v*` tag (which also publishes to
+# PyPI), or manually (with an opt-in `publish` input). abi3-py39 -> one wheel per platform, works
+# across CPython >= 3.9. Wheels bundle the `native` feature (circom-2 compiler crates + wasmi +
+# the boa JS engine for the legacy circom-1 path) plus the vendored circomlibs/sources — all pure
+# Rust, no protoc, clang, wasmer, or Node — so everything just cross-compiles.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       publish:
@@ -89,7 +91,9 @@ jobs:
   publish:
     name: publish to PyPI
     needs: [linux, macos, windows, sdist]
-    if: ${{ inputs.publish }}
+    # Publish on a v* tag push, or on a manual run with the publish input checked. The `pypi`
+    # environment is additionally gated to v* tags in the repo settings (defense in depth).
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
     runs-on: ubuntu-latest
     # Trusted publishing (OIDC) — configure the publisher on PyPI; no token needed.
     environment: pypi
