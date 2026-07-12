@@ -1,9 +1,10 @@
 name: wheels
 
 # Manual-only (workflow_dispatch): build the abi3 wheel matrix + sdist, and optionally
-# publish to PyPI (§13). abi3-py39 -> one wheel per platform, works across CPython >= 3.9.
-# Wheels bundle the `native` feature (circom compiler + wasmi), all pure Rust — no protoc,
-# no clang, no wasmer — so the circom crates just cross-compile.
+# publish to PyPI. abi3-py39 -> one wheel per platform, works across CPython >= 3.9.
+# Wheels bundle the `native` feature (circom-2 compiler crates + wasmi + the boa JS engine for
+# the legacy circom-1 path) plus the vendored circomlibs/sources — all pure Rust, no protoc,
+# clang, wasmer, or Node — so everything just cross-compiles.
 on:
   workflow_dispatch:
     inputs:

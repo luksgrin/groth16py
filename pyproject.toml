@@ -25,11 +25,12 @@ Homepage = "https://github.com/luksgrin/groth16py"
 Repository = "https://github.com/luksgrin/groth16py"
 
 [tool.maturin]
-# abi3 wheels for CPython >= 3.9, matching pedersenpy (§13).
-# `native` bundles in-process witness generation (pure-Rust circom-witnesscalc) into the
-# wheel — so `prove(pk, graph, inputs)` works out of the box. Building from source therefore
-# needs `protoc` (see README); prebuilt wheels need nothing. `cargo test` uses the default
-# (no-native) features and stays protoc-free for the crypto core.
+# abi3 wheels for CPython >= 3.9 — one wheel per platform works across all CPython >= 3.9.
+# `native` bundles in-process compilation + witness generation (the circom-2 compiler crates,
+# `wasmi`, and the `boa` JS engine for the legacy circom-1 path) into the wheel — all pure Rust,
+# no protoc/clang/wasmer/Node. The vendored circomlibs + circuit sources under
+# `python/groth16py/_vendor/` ship as package data (see `python-source`). `cargo test` uses the
+# default (no-native) features and stays dependency-light for the crypto core.
 features = ["pyo3/extension-module", "native"]
 python-source = "python"
 module-name = "groth16py._groth16py"

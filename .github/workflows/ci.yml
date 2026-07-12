@@ -1,8 +1,8 @@
 name: CI
 
 # Manual-only (workflow_dispatch): no automatic runs on push/PR — trigger from the Actions tab.
-# §13: cargo test (default + native), maturin develop + pytest per platform, and an
-# anvil on-chain parity job. Node-free; pure Rust (no protoc/wasmer).
+# cargo test (default + native), maturin develop + pytest per platform, and an anvil on-chain
+# parity job. Node-free; pure Rust (no protoc/wasmer); the native build pulls circom + boa.
 on:
   workflow_dispatch:
 
