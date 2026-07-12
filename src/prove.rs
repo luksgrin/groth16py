@@ -38,17 +38,19 @@ pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> 
         crate::setup::ProvingSource::Ceremony(matrices) => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
-        // Imported legacy websnark/snarkjs-0.1.x CRS. The importer + VK reconstruction are
-        // validated, but proving needs a websnark-specific QAP reduction (its H is the top-N
-        // coefficients of A·B on a 2N domain, no input rows) — neither arkworks reduction
-        // matches, so this is not yet supported (WIP). See src/legacy.rs.
+        // Imported legacy websnark/snarkjs-0.1.x CRS. `WebsnarkReduction` (the top-N-of-A·B H
+        // construction, no input rows) is implemented, but the resulting proof does not yet
+        // verify against the deployed verifier — a subtler QAP convention (the exact `hExps`
+        // Z(τ) factor / coset) remains. Fail honestly rather than return an invalid proof; the
+        // import itself is validated for verification and VK/Solidity export (WIP).
         #[cfg(feature = "native")]
-        crate::setup::ProvingSource::Legacy(_) => {
-            let _ = &pk.pk;
+        crate::setup::ProvingSource::Legacy(_matrices) => {
+            // crate::circom_reduction::prove_legacy(&pk.pk, _matrices, &witness) is implemented
+            // but does not yet verify; keep it for the ongoing reduction work.
             return Err(Error::Setup(
-                "legacy websnark proving is not yet supported: it needs a websnark-specific QAP \
-                 reduction (neither libsnark nor snarkjs matches). The imported key is validated \
-                 for verification and VK/Solidity export."
+                "legacy websnark proving is not yet verifying: the websnark QAP reduction is \
+                 implemented but a QAP-convention detail (hExps Z(τ) factor / coset) still \
+                 differs. The imported key is validated for verification and VK/Solidity export."
                     .into(),
             ));
         }
