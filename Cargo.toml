@@ -34,6 +34,7 @@ native = [
     "dep:compiler",
     "dep:program_structure",
     "dep:constraint_writers",
+    "dep:boa_engine",
 ]
 
 [dependencies]
@@ -71,6 +72,9 @@ wasmi = { version = "0.40", optional = true }
 # pin is load-bearing.
 wast = { version = "=39.0.0", optional = true }
 tempfile = { version = "3", optional = true }
+# Pure-Rust JavaScript engine — runs the legacy **circom-1** witness calculator (the templates
+# in `withdraw.json` are `eval`-able JS calling a `ctx` host object). No Node, no V8 (§9.2, A2).
+boa_engine = { version = "0.21", optional = true }
 parser = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
 type_analysis = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }
 constraint_generation = { git = "https://github.com/iden3/circom.git", rev = "ad44e915a12bb047b05745c2884aad9cc8326bc6", optional = true }

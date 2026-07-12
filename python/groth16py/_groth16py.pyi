@@ -107,6 +107,18 @@ def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
     Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.
     Always available."""
 
+def prove_legacy(
+    pk: ProvingKey, circuit_json_path: str, inputs: dict[str, object]
+) -> bytes:
+    """Generate a witness for a legacy **circom-1** circuit in-process (pure Rust, via a
+    bundled JS engine — no Node) and prove against a legacy CRS; returns the Ethereum `bytes`
+    proof blob (§6b, §9.2). `circuit_json_path` is the compiled circom-1 circuit (e.g.
+    Tornado's `withdraw.json`); `inputs` maps each named input signal to an int or nested
+    lists of ints. With `import_websnark_pk`/`import_snarkjs_pk`, this is the fully Node-free
+    Tornado Mode-A path.
+
+    Only present in a `native`-feature build."""
+
 def prove(pk: ProvingKey, inputs: dict[str, object]) -> bytes:
     """Generate the witness in-process by running the circuit's `.wasm` under wasmi (pure
     Rust, no wasmer), then prove; returns the Ethereum `bytes` proof blob (§6b, §9).

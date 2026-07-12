@@ -17,6 +17,8 @@
 use pyo3::prelude::*;
 
 #[cfg(feature = "native")]
+pub mod circom1;
+#[cfg(feature = "native")]
 pub mod circom_reduction;
 #[cfg(feature = "native")]
 pub mod compile;
@@ -61,6 +63,7 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(setup::import_snarkjs_pk, m)?)?;
         m.add_function(wrap_pyfunction!(setup::import_websnark_pk, m)?)?;
         m.add_function(wrap_pyfunction!(prove::prove, m)?)?;
+        m.add_function(wrap_pyfunction!(prove::prove_legacy, m)?)?;
     }
 
     // --- exception types (§10) ---

@@ -40,6 +40,7 @@ try:  # pragma: no cover
         import_websnark_pk,
         import_zkey,
         prove,
+        prove_legacy,
         setup_circom,
     )
 
@@ -49,6 +50,7 @@ try:  # pragma: no cover
         "import_snarkjs_pk",
         "import_websnark_pk",
         "prove",
+        "prove_legacy",
     ]
 except ImportError:  # pragma: no cover
     pass
