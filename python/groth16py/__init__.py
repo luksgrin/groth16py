@@ -24,12 +24,38 @@ __all__ = [
     "ProvingKey",
     "setup",
     "prove_wtns",
+    "circomlib_path",
+    "circuit_path",
     "EncodingError",
     "VerificationError",
     "SetupError",
     "WitnessError",
     "__version__",
 ]
+
+import os as _os
+
+_VENDOR = _os.path.join(_os.path.dirname(__file__), "_vendor")
+
+
+def circomlib_path(version: int = 1) -> str:
+    """Filesystem path to the vendored circomlib `circuits/` for a circom generation, to pass as
+    a `link_libraries` include dir. `version=1` is the legacy circom-1 circomlib (for
+    `compile_legacy`). Vendored in the wheel, so no npm/Node is needed."""
+    if version == 1:
+        return _os.path.join(_VENDOR, "circomlib1", "circuits")
+    raise ValueError(
+        f"no vendored circomlib for circom version {version}; for circom-2 pass your own "
+        "circomlib checkout to setup_circom(..., link_libraries=[...])"
+    )
+
+
+def circuit_path(name: str = "withdraw", version: int = 1) -> str:
+    """Filesystem path to a vendored circuit source. `version=1` is the legacy circom-1 Tornado
+    source (`withdraw`/`merkleTree`), compilable with `compile_legacy(circuit_path(), [circomlib_path(1)])`."""
+    if version == 1:
+        return _os.path.join(_VENDOR, "circuits1", f"{name}.circom")
+    raise ValueError(f"no vendored circom-{version} source for {name!r}")
 
 # In-process circom compilation + witness generation (`setup_circom` and
 # `prove(pk, inputs)`) are present when the extension is built with the `native` feature

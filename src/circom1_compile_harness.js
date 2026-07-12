@@ -12,6 +12,27 @@
 // --- console shim: circom logs progress/warnings; silence it (no Node console in boa). ---
 var console = { log: function () {}, warn: function () {}, error: function () {}, info: function () {} };
 
+// Normalize a path: collapse `.`/`..`, preserve a leading `/`.
+function __norm(p) {
+    var absolute = p.charAt(0) === "/";
+    var parts = p.split("/");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+        var s = parts[i];
+        if (s === "" || s === ".") continue;
+        if (s === "..") {
+            if (out.length && out[out.length - 1] !== "..") out.pop();
+            else if (!absolute) out.push("..");
+        } else out.push(s);
+    }
+    return (absolute ? "/" : "") + out.join("/");
+}
+
+// The `-l` include search dirs (like circom-2's), set by Rust as a JSON global.
+function __linkDirs() {
+    try { return JSON.parse(globalThis.__LINK_DIRS_JSON__ || "[]"); } catch (e) { return []; }
+}
+
 // --- path shim: enough of Node's `path` for circom-1 include resolution. ---
 var __path = {
     dirname: function (p) {
@@ -20,28 +41,27 @@ var __path = {
         if (i === 0) return "/";
         return p.slice(0, i);
     },
-    // resolve(...segments): last absolute segment wins; then normalize `.`/`..`.
-    resolve: function () {
-        var resolved = "";
-        var absolute = false;
-        for (var i = arguments.length - 1; i >= 0 && !absolute; i--) {
-            var seg = arguments[i];
-            if (!seg) continue;
-            resolved = seg + "/" + resolved;
-            absolute = seg.charAt(0) === "/";
+    // Include resolution. circom-1 calls `resolve(fileDir, includeStr)`; we extend it with a
+    // search path (link_libraries): try the include relative to the file, then relative to each
+    // link dir, then the include's basename in each link dir (handles `../node_modules/circomlib/
+    // circuits/X.circom`-style includes against a vendored circomlib). First existing wins.
+    resolve: function (base, rel) {
+        if (rel === undefined) return __norm(base);
+        if (rel.charAt(0) === "/") return __norm(rel);
+        var candidates = [__norm(base + "/" + rel)];
+        var basename = rel.replace(/^.*\//, "");
+        var dirs = __linkDirs();
+        for (var i = 0; i < dirs.length; i++) {
+            candidates.push(__norm(dirs[i] + "/" + rel));
+            candidates.push(__norm(dirs[i] + "/" + basename));
         }
-        var parts = resolved.split("/");
-        var out = [];
-        for (var j = 0; j < parts.length; j++) {
-            var s = parts[j];
-            if (s === "" || s === ".") continue;
-            if (s === "..") out.pop();
-            else out.push(s);
+        for (var j = 0; j < candidates.length; j++) {
+            if (__fileExists(candidates[j])) return candidates[j];
         }
-        return (absolute ? "/" : "") + out.join("/");
+        return candidates[0]; // fall through: readFileSync will error with a clear path
     },
     join: function () {
-        return Array.prototype.slice.call(arguments).join("/");
+        return __norm(Array.prototype.slice.call(arguments).join("/"));
     },
 };
 

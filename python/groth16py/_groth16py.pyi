@@ -107,13 +107,16 @@ def prove_wtns(pk: ProvingKey, wtns_path: str) -> bytes:
     Ethereum `bytes` proof blob (§6b, §9). Pure Rust — the witness may come from any tool.
     Always available."""
 
-def compile_legacy(circom_path: str, out: str | None = ...) -> str:
+def compile_legacy(
+    circom_path: str, link_libraries: list[str] = ..., out: str | None = ...
+) -> str:
     """Compile a legacy **circom-1** circuit (`signal private input`, no `pragma`) in-process,
     pure Rust — by running the actual `circom@0.0.35` compiler under a bundled JS engine (boa),
     no Node. The output (the `withdraw.json` shape) is **wire-identical** to the original
     circom-1 compiler, so a recompiled circuit stays compatible with the deployed legacy
     keys/verifier (no redeploy). Returns the compiled-circuit JSON; also writes it to `out` if
-    given. Includes (e.g. circomlib) are resolved relative to the source file, as circom-1 does.
+    given. `link_libraries` are include search dirs (e.g. `groth16py.circomlib_path(1)`);
+    includes are resolved relative to the source and then searched in those dirs.
 
     Only present in a `native`-feature build."""
 

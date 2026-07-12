@@ -42,6 +42,16 @@ fn read_file_native(_this: &JsValue, args: &[JsValue], _ctx: &mut Context) -> Js
     }
 }
 
+/// `__fileExists(path)` host: does a file exist? Used by the include search-path resolver.
+fn file_exists_native(_this: &JsValue, args: &[JsValue], _ctx: &mut Context) -> JsResult<JsValue> {
+    let path = args
+        .first()
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| JsNativeError::typ().with_message("__fileExists: path required"))?
+        .to_std_string_escaped();
+    Ok(JsValue::from(std::path::Path::new(&path).is_file()))
+}
+
 /// `__moduleSource(key)` host: return an embedded circom-1 module source for the `require` shim.
 fn module_source_native(_this: &JsValue, args: &[JsValue], _ctx: &mut Context) -> JsResult<JsValue> {
     let key = args
@@ -70,12 +80,13 @@ fn module_source_native(_this: &JsValue, args: &[JsValue], _ctx: &mut Context) -
 /// the compiled-circuit JSON (the `withdraw.json` shape). Includes are resolved relative to the
 /// source file, exactly as circom-1 does — so the include paths in the `.circom` (e.g.
 /// `../node_modules/circomlib/...`) must exist on disk.
-pub fn compile_circom1(circom_path: &str) -> Result<String> {
+pub fn compile_circom1(circom_path: &str, link_libraries: &[String]) -> Result<String> {
     // circom resolves includes relative to the source's absolute directory.
     let abs = std::fs::canonicalize(circom_path)
         .map_err(|e| Error::Witness(format!("circom1: cannot find {circom_path}: {e}")))?
         .to_string_lossy()
         .into_owned();
+    let link_json = serde_json::to_string(link_libraries).unwrap_or_else(|_| "[]".into());
 
     let handle = std::thread::Builder::new()
         .stack_size(NATIVE_STACK_BYTES)
@@ -96,6 +107,12 @@ pub fn compile_circom1(circom_path: &str) -> Result<String> {
                 NativeFunction::from_fn_ptr(module_source_native),
             )
             .map_err(|e| Error::Witness(format!("circom1: register __moduleSource: {e}")))?;
+            ctx.register_global_callable(
+                js_string!("__fileExists"),
+                1,
+                NativeFunction::from_fn_ptr(file_exists_native),
+            )
+            .map_err(|e| Error::Witness(format!("circom1: register __fileExists: {e}")))?;
 
             ctx.eval(Source::from_bytes(HARNESS.as_bytes()))
                 .map_err(|e| Error::Witness(format!("circom1 harness load failed: {e}")))?;
@@ -103,6 +120,9 @@ pub fn compile_circom1(circom_path: &str) -> Result<String> {
             ctx.global_object()
                 .set(js_string!("__SRC__"), JsValue::from(JsString::from(abs.as_str())), false, &mut ctx)
                 .map_err(|e| Error::Witness(format!("circom1: set src: {e}")))?;
+            ctx.global_object()
+                .set(js_string!("__LINK_DIRS_JSON__"), JsValue::from(JsString::from(link_json.as_str())), false, &mut ctx)
+                .map_err(|e| Error::Witness(format!("circom1: set link dirs: {e}")))?;
 
             ctx.eval(Source::from_bytes(b"__compileCircom1(__SRC__)"))
                 .map_err(|e| Error::Witness(format!("circom1 compile launch failed: {e}")))?;
@@ -142,9 +162,14 @@ pub fn compile_circom1(circom_path: &str) -> Result<String> {
 /// compiler, the result stays compatible with the deployed legacy keys/verifier (R-C1). Includes
 /// (e.g. circomlib) are resolved relative to the source file, as circom-1 does.
 #[pyfunction]
-#[pyo3(signature = (circom_path, out = None))]
-pub fn compile_legacy(py: Python<'_>, circom_path: &str, out: Option<&str>) -> PyResult<String> {
-    let json = py.allow_threads(|| compile_circom1(circom_path))?;
+#[pyo3(signature = (circom_path, link_libraries = Vec::new(), out = None))]
+pub fn compile_legacy(
+    py: Python<'_>,
+    circom_path: &str,
+    link_libraries: Vec<String>,
+    out: Option<&str>,
+) -> PyResult<String> {
+    let json = py.allow_threads(|| compile_circom1(circom_path, &link_libraries))?;
     if let Some(path) = out {
         std::fs::write(path, &json)
             .map_err(|e| Error::Witness(format!("circom1: cannot write {path}: {e}")))?;
@@ -169,7 +194,8 @@ mod tests {
                 return;
             }
         };
-        let out = compile_circom1(&src).unwrap();
+        let links: Vec<String> = std::env::var("CIRCOM1_LINK").ok().into_iter().collect();
+        let out = compile_circom1(&src, &links).unwrap();
         let mine: serde_json::Value = serde_json::from_str(&out).unwrap();
         let refj: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(reference).unwrap()).unwrap();
