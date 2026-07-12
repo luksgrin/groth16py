@@ -217,6 +217,21 @@ BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
 
 ## Potential improvements
 
+Two that would be genuinely fun to build:
+
+- **Node-free trusted setup (ceremony).** Today `setup`/`setup_circom` are single-party and leak
+  toxic waste (dev-grade only); production keys come from an external ceremony imported via
+  `import_zkey`. A pure-Rust **phase-2 (Groth16) MPC contribution** flow — accept/verify/append
+  contributions, in-process, no Node/snarkjs — would let groth16py *run* a ceremony end to end,
+  not just consume its output.
+- **Seeded / reproducible setup.** `setup(..., seed=…)` (a deterministic CSPRNG instead of system
+  randomness) so a *dev* verifier can be regenerated bit-for-bit from source without shipping key
+  blobs — handy for CI and reproducible builds. Explicitly dev-only: seeding real ceremony
+  entropy would be a security footgun, and it does **not** make the *deployed* legacy keys
+  reproducible (those need the original ceremony).
+
+Smaller polish:
+
 - **Faster / cached witness generation.** Both witness backends are pure-Rust interpreters, so
   witness computation dominates large-circuit proving: `wasmi` for circom-2, and `boa` for
   circom-1 (~3–4 s for the 28k-constraint `withdraw` circuit, much of it re-parsing the ~19 MB
