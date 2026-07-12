@@ -1,0 +1,67 @@
+# groth16py
+
+**The complete BN254 Groth16 lifecycle for Python — pure Rust, no Node.js.** Setup, circuit compilation, witness generation, proving, verification, and Solidity verifier export, spanning **both** circom generations.
+
+`circom`, `snarkjs`, and `websnark` are the usual Groth16 toolchain — but they are Node.js tools, and the modern (circom-2) and legacy (circom-1) stacks are wire-incompatible with each other. groth16py implements both, in one pip-installable extension, so you can stand up a fresh circuit **or** meet an already-deployed verifier where it is — with no Node, no npm, and no external artifacts.
+
+The Python package is on [**PyPI**](https://pypi.org/project/groth16py/): `pip install groth16py`.
+
+<div class="grid cards" markdown>
+
+- :material-language-python: **Python bindings** — the full lifecycle, typed.
+  [Python guide →](python.md)
+- :material-language-rust: **Rust core** — the arkworks-backed crate.
+  [Rust guide →](rust.md)
+- :material-cog-transfer: **How it works** — the two generations, the four axes that must line up.
+  [Concepts →](concepts.md)
+- :material-check-decagram: **Compatibility** — circom / snarkjs / websnark, on-chain validated.
+  [Compatibility →](compatibility.md)
+
+</div>
+
+## At a glance
+
+Two tracks, each self-contained on a bare install:
+
+| Track | Path | groth16py | Deploy |
+|---|---|---|---|
+| **Modern** (circom-2) | fresh circuit → fresh setup | `setup_circom` → `prove` → `verify` | one new verifier |
+| **Legacy** (circom-1 / websnark) | reuse a **deployed** verifier | `compile_legacy` → `import_websnark_pk` → `prove_legacy` → `verify` | **none** (no redeploy) |
+
+Both are validated end-to-end on the Tornado `withdraw` circuit — the legacy path produces proofs the **already-deployed** `Verifier.sol` accepts on-chain (anvil `verifyProof == true`).
+
+## Install
+
+=== "Python"
+
+    ```bash
+    pip install groth16py   # on PyPI: https://pypi.org/project/groth16py/
+    ```
+
+    ```python
+    import groth16py
+
+    # circom-2, fully in-process: compile → setup → witness → prove → verify
+    pk, vk = groth16py.setup_circom(groth16py.circuit_path("withdraw", 2),
+                                    [groth16py.circomlib_path(2)])
+    proof  = groth16py.prove(pk, inputs)
+    assert groth16py.Verifier(vk).verify(proof, public_inputs)
+    ```
+
+=== "Rust"
+
+    ```toml
+    [dependencies]
+    groth16py = { git = "https://github.com/luksgrin/groth16py" }
+    ```
+
+    ```rust
+    // The pairing check is pure arkworks — no witness, no WASM.
+    let pvk = groth16py::verify::prepare(&vk);
+    let ok = groth16py::verify::verify_core(&pvk, &proof, &public_inputs)?;
+    ```
+
+!!! note "Wheels are self-contained"
+    Wheels are `abi3` (one per platform, CPython ≥ 3.9) and bundle everything: the circom-2 compiler crates, the `wasmi` WASM interpreter, the `boa` JS engine for the legacy path, and the vendored circomlibs + circuit sources. **No Rust toolchain, no Node, no npm** to install or run.
+
+The project is [GPL-3.0 licensed](https://github.com/luksgrin/groth16py/blob/main/LICENSE).

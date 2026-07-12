@@ -20,8 +20,8 @@ wheels/
 *.pyd
 *.dylib
 
-# Generated docs (cargo doc -> target/doc already covered; pdoc output)
-/docs/
+# MkDocs build output (the docs/*.md sources ARE tracked; only the built site is not)
+/site
 
 # OS / editor
 .DS_Store
