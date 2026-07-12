@@ -36,6 +36,7 @@ __all__ = [
 # (circom compiler crates + wasmi). Bundled in the published wheels.
 try:  # pragma: no cover
     from ._groth16py import (  # noqa: F401
+        compile_legacy,
         import_snarkjs_pk,
         import_websnark_pk,
         import_zkey,
@@ -51,6 +52,7 @@ try:  # pragma: no cover
         "import_websnark_pk",
         "prove",
         "prove_legacy",
+        "compile_legacy",
     ]
 except ImportError:  # pragma: no cover
     pass
