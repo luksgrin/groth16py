@@ -38,21 +38,10 @@ pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> 
         crate::setup::ProvingSource::Ceremony(matrices) => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
-        // Imported legacy websnark/snarkjs-0.1.x CRS. `WebsnarkReduction` (the top-N-of-A·B H
-        // construction, no input rows) is implemented, but the resulting proof does not yet
-        // verify against the deployed verifier — a subtler QAP convention (the exact `hExps`
-        // Z(τ) factor / coset) remains. Fail honestly rather than return an invalid proof; the
-        // import itself is validated for verification and VK/Solidity export (WIP).
+        // Imported legacy websnark/snarkjs-0.1.x CRS: prove with the g=7 websnark prover (§8).
         #[cfg(feature = "native")]
-        crate::setup::ProvingSource::Legacy(_matrices) => {
-            // crate::circom_reduction::prove_legacy(&pk.pk, _matrices, &witness) is implemented
-            // but does not yet verify; keep it for the ongoing reduction work.
-            return Err(Error::Setup(
-                "legacy websnark proving is not yet verifying: the websnark QAP reduction is \
-                 implemented but a QAP-convention detail (hExps Z(τ) factor / coset) still \
-                 differs. The imported key is validated for verification and VK/Solidity export."
-                    .into(),
-            ));
+        crate::setup::ProvingSource::Legacy(matrices) => {
+            crate::websnark::prove_websnark(&pk.pk, matrices, &witness)?
         }
     };
     Ok(proof_to_eth_bytes(&proof.a, &proof.b, &proof.c))

@@ -81,11 +81,10 @@ def import_websnark_pk(
 ) -> tuple[ProvingKey, VerifyingKey]:
     """Import the DEPLOYED websnark binary proving key (`withdraw_proving_key.bin`, Montgomery
     form) + its VK JSON + the circuit JSON (for the setup-independent constraint matrices).
-    The reconstructed VK matches the deployed `Verifier.sol` exactly.
 
-    NOTE: proving with the returned key is not yet supported — the legacy websnark setup uses a
-    QAP/H reduction that neither libsnark nor snarkjs matches (a websnark-specific reduction is
-    required). The import is validated for verification and VK/Solidity export.
+    Proofs from this key (via `prove_wtns` with a legacy-order witness) **verify against the
+    already-deployed verifier, no redeploy** — the Tornado Mode-A path (validated on-chain).
+    Proving uses websnark's g=7 FFT domain.
 
     Only present in a `native`-feature build."""
 

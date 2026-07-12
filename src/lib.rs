@@ -34,6 +34,8 @@ pub mod verify;
 pub mod vk;
 #[cfg(feature = "native")]
 pub mod wasm_witness;
+#[cfg(feature = "native")]
+pub mod websnark;
 pub mod witness;
 #[cfg(feature = "native")]
 pub mod zkey;

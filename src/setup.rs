@@ -181,12 +181,12 @@ pub fn import_snarkjs_pk(
 /// setup the on-chain verifier was generated from (§8, `native` feature). Field elements are in
 /// Montgomery form; the point-at-infinity is encoded as `(0, 1)`. Needs the deployed VK JSON
 /// (for the verifying key) and the circuit JSON (`withdraw.json`, for the setup-independent
-/// constraint matrices). The reconstructed VK matches the deployed `Verifier.sol` exactly.
+/// constraint matrices).
 ///
-/// **Proving is not yet supported** (`prove_wtns` returns an error): the legacy websnark setup
-/// uses a QAP/H reduction that neither libsnark nor snarkjs matches — a websnark-specific
-/// reduction (H = the top-N coefficients of A·B on a 2N domain, no input rows) is required. The
-/// import is validated for verification and VK/Solidity export.
+/// Proofs generated from this key (via `prove_wtns` with a legacy-order witness) **verify
+/// against the already-deployed verifier — no redeploy**. This is the Tornado Mode-A path
+/// (validated on-chain). Proving uses the websnark g=7 domain (see `crate::websnark`), since
+/// websnark's FFT root of unity differs from arkworks'.
 #[cfg(feature = "native")]
 #[pyfunction]
 pub fn import_websnark_pk(
