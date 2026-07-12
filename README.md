@@ -21,6 +21,7 @@ exists (see [the toolchain landscape](#the-toolchain-landscape)).
 | | |
 |---|---|
 | **Verify** | in-process, pairing-only (no witness, no WASM); Ethereum `bytes` or snarkjs JSON proof layouts |
+| **Compile** | both generations in-process — circom-2 (compiler crates) **and** circom-1 (`circom@0.0.35` run in a pure-Rust JS engine, wire-identical to the original); circomlib + sources vendored |
 | **Prove (modern)** | fully in-process from `.circom` — circom-2 compiler + `wasmi`, no wasmer/protoc/Node |
 | **Prove (legacy)** | import a websnark `.bin` or snarkjs-0.1.x `.json` key and produce proofs a **deployed** verifier accepts; circom-1 witness runs in a pure-Rust JS engine — no Node |
 | **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
@@ -141,36 +142,49 @@ Get any one of these wrong and the pairing check fails:
 
 | To replicate | How | API |
 |---|---|---|
-| circom-2 witness | circom compiler crates → `.wasm` → [`wasmi`](https://github.com/wasmi-labs/wasmi) interpreter | `setup_circom`, `prove` |
-| **circom-1 witness** | runs the `eval`-able templates in [**boa**](https://github.com/boa-dev/boa), a pure-Rust JS engine — no Node/V8 | `prove_legacy` |
+| circom-2 compile + witness | circom compiler crates → `.r1cs` + `.wasm` → [`wasmi`](https://github.com/wasmi-labs/wasmi) interpreter | `setup_circom`, `prove` |
+| **circom-1 compile** | runs the actual `circom@0.0.35` compiler in [**boa**](https://github.com/boa-dev/boa) (pure-Rust JS engine, no Node) — output is **wire-identical** to the original, so it stays compatible with the deployed keys | `compile_legacy` |
+| **circom-1 witness** | runs the `eval`-able templates in boa | `prove_legacy` |
 | modern `.zkey` proving | `CircomReduction` | `import_zkey` + `prove` |
 | **websnark / snarkjs-0.1.x proving** | a manual **g=7/g=5 NTT** Groth16 prover; the domain is **auto-detected** (build on each, keep the one that verifies against the key's own VK) | `import_websnark_pk` / `import_snarkjs_pk` + `prove_legacy` / `prove_wtns` |
 | all three key encodings | encoding adapters normalize Montgomery↔standard, the infinity conventions, and the Fp2/word order into arkworks points | the importers above |
 | snarkjs / websnark verifier | pure-arkworks pairing + both Solidity ABIs | `Verifier`, `to_solidity` |
 
+Both circomlibs and the circuit sources are **vendored in the wheel** (`circomlib_path(1|2)`,
+`circuit_path(name, 1|2)`), so either track runs from a bare `pip install` — no npm, no Node, no
+external checkout.
+
 ### Recipes
 
-**Modern — fresh circuit, one deploy:**
+**Modern (Track 2) — fresh circuit, one deploy** (vendored circom-2 circuit + circomlib, nothing external):
 
 ```python
-pk, vk = groth16py.setup_circom("circuit.circom")   # or import_zkey(...) for a real ceremony
-proof  = groth16py.prove(pk, {"a": 3, "b": 4})
-open("Verifier.sol", "w").write(vk.to_solidity())    # style="snarkjs" (default)
+pk, vk = groth16py.setup_circom(groth16py.circuit_path("withdraw", 2),
+                                [groth16py.circomlib_path(2)])   # or your own .circom / import_zkey(...)
+proof  = groth16py.prove(pk, inputs)                             # circom-2 witness via wasmi
+open("Verifier.sol", "w").write(vk.to_solidity(style="bytes"))  # deploy this, then verify on-chain
 ```
 
-**Legacy Mode A — prove for an already-deployed verifier, no redeploy, no Node:**
+**Legacy (Track 1) — target an already-deployed verifier, no redeploy, no Node, no committed artifacts:**
 
 ```python
-# The deployed Tornado key is the websnark .bin (a snarkjs-0.1.x .json works the same way).
-pk, vk = groth16py.import_websnark_pk(
-    "withdraw_proving_key.bin",          # deployed proving key (Montgomery .bin)
-    "withdraw_verification_key.json",    # its VK
-    "withdraw.json",                     # the circom-1 compiled circuit
-)
-# circom-1 witness is generated in-process (boa), then proven on the auto-detected FFT domain:
-proof = groth16py.prove_legacy(pk, "withdraw.json", inputs)   # inputs: {signal: int | nested[]}
+# 1. Recompile the circom-1 circuit from source — wire-identical to circom@0.0.35, so it stays
+#    compatible with the deployed keys (both circuit source + circomlib are vendored):
+groth16py.compile_legacy(groth16py.circuit_path("withdraw"),   # circom-1 source
+                         [groth16py.circomlib_path(1)],        # circom-1 circomlib
+                         out="withdraw.json")
+# 2. Import the deployed key (websnark .bin; a snarkjs-0.1.x .json works the same way):
+pk, vk = groth16py.import_websnark_pk("withdraw_proving_key.bin",
+                                      "withdraw_verification_key.json", "withdraw.json")
+# 3. circom-1 witness in-process (boa), prove on the auto-detected FFT domain, verify:
+proof = groth16py.prove_legacy(pk, "withdraw.json", inputs)    # inputs: {signal: int | nested[]}
 assert groth16py.Verifier(vk).verify(proof, public_inputs)
 ```
+
+Both flows are validated end-to-end on the Tornado `withdraw` circuit: Track 1's recompiled
+circuit is byte-identical (constraints + wire order) to the committed one and its proof verifies
+**on-chain against the deployed `Verifier.sol`** (anvil `verifyProof == true`); Track 2's proof
+verifies against a freshly emitted verifier.
 
 This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` circuit verifies
 **on-chain against the deployed `Verifier.sol`** (anvil `verifyProof == true`; tampered inputs →
@@ -180,10 +194,11 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
 
 ## Build tiers
 
-- **Wheels / `maturin`** bundle the `native` feature (circom-2 compiler + `wasmi` + `boa`), so
-  `pip install` users get in-process `setup_circom` / `prove` / `prove_legacy` with **no build
-  tools**. Building the wheel *from source* compiles the circom and boa crates (pure Rust; a few
-  minutes, no protoc/clang).
+- **Wheels / `maturin`** bundle the `native` feature (circom-2 compiler + `wasmi` + `boa`) and
+  the vendored circomlibs/sources, so `pip install` users get in-process `setup_circom` /
+  `compile_legacy` / `prove` / `prove_legacy` with **no build tools and nothing external**.
+  Building the wheel *from source* compiles the circom and boa crates (pure Rust; a few minutes,
+  no protoc/clang).
 - **`cargo test` / the crypto core** use the default (no-native) features — encoding, verify,
   `setup`, `prove_wtns`, and the Solidity emitter are pure arkworks, GPL-tooling-free, and build
   in seconds.
@@ -208,6 +223,10 @@ BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
   circuit JSON on every call). Caching the parsed circuit / `.r1cs` / `.wasm` (or a JIT backend)
   would cut this; `prove_wtns` with an externally-computed witness is the escape hatch when
   latency matters.
+- **Faster circom-1 compilation.** `compile_legacy` runs the whole `circom@0.0.35` compiler under
+  boa (~2–3 min for `withdraw`), since boa is an interpreter. It's a one-time, off-the-hot-path
+  step (compile once, reuse the `.json`), so this is low priority — but a faster JS engine or a
+  native front-end would help.
 - **Proof/VK interop formats.** Proofs are emitted as the Ethereum `bytes` blob; a snarkjs-JSON
   proof + `publicSignals` export (and its inverse) would round out interop.
 - **Ergonomics.** Richer input types (hex/decimal strings, not just ints), a fully-typed inputs
