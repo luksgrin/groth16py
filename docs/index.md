@@ -1,6 +1,6 @@
 # groth16py
 
-**The complete BN254 Groth16 lifecycle for Python — pure Rust, no Node.js.** Setup, circuit compilation, witness generation, proving, verification, and Solidity verifier export, spanning **both** circom generations.
+**The complete BN254 Groth16 lifecycle for Python — pure Rust, no Node.js.** Setup, circuit compilation, witness generation, proving, verification, and **Solidity + Vyper** verifier export, spanning **both** circom generations.
 
 `circom`, `snarkjs`, and `websnark` are the usual Groth16 toolchain — but they are Node.js tools, and the modern (circom-2) and legacy (circom-1) stacks are wire-incompatible with each other. groth16py implements both, in one pip-installable extension, so you can stand up a fresh circuit **or** meet an already-deployed verifier where it is — with no Node, no npm, and no external artifacts.
 

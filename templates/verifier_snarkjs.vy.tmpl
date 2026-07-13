@@ -1,0 +1,75 @@
+# pragma version {{PRAGMA}}
+# @license MIT
+#
+# {{CONTRACT_NAME}} — BN254 Groth16 verifier, canonical `(a, b, c, input)` ABI:
+#     verifyProof(a: uint256[2], b: uint256[2][2], c: uint256[2], input: uint256[N]) -> bool
+#
+# Vyper port of the OKIMS/snarkjs verifier, emitted by groth16py (`src/vyper.rs`) — a template
+# substitution, GENERAL over any BN254 Groth16 VK (nPublic and the VK constants are injected).
+# Targets Vyper 0.4.x. G1 add/mul use the `ecadd`/`ecmul` builtins (alt_bn128 precompiles 6/7);
+# the pairing check calls precompile 8 via `raw_call`.
+#
+# NOTE: G2 coordinates are stored in (c1, c0) word order — the Fp2 swap the pairing precompile
+# (EIP-197) expects — matching snarkjs `exportSolidityCallData` and the Ethereum `bytes` layout,
+# so a proof works verbatim across the Solidity and Vyper emitters and both ABI styles.
+
+SNARK_SCALAR_FIELD: constant(uint256) = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+PRIME_Q: constant(uint256) = 21888242871839275222246405745257275088696311157297823662689037894645226208583
+
+N_PUBLIC: constant(uint256) = {{N_PUBLIC}}
+
+{{VK_CONSTANTS}}
+
+@internal
+@pure
+def _negate(p: uint256[2]) -> uint256[2]:
+    if p[0] == 0 and p[1] == 0:
+        return [0, 0]
+    return [p[0], PRIME_Q - (p[1] % PRIME_Q)]
+
+# e(a1, a2) * e(b1, b2) * e(c1, c2) * e(d1, d2) == 1, via the alt_bn128 pairing precompile (8).
+@internal
+@view
+def _pairing(
+    a1: uint256[2], a2: uint256[2][2],
+    b1: uint256[2], b2: uint256[2][2],
+    c1: uint256[2], c2: uint256[2][2],
+    d1: uint256[2], d2: uint256[2][2],
+) -> bool:
+    input_data: Bytes[768] = concat(
+        convert(a1[0], bytes32), convert(a1[1], bytes32),
+        convert(a2[0][0], bytes32), convert(a2[0][1], bytes32), convert(a2[1][0], bytes32), convert(a2[1][1], bytes32),
+        convert(b1[0], bytes32), convert(b1[1], bytes32),
+        convert(b2[0][0], bytes32), convert(b2[0][1], bytes32), convert(b2[1][0], bytes32), convert(b2[1][1], bytes32),
+        convert(c1[0], bytes32), convert(c1[1], bytes32),
+        convert(c2[0][0], bytes32), convert(c2[0][1], bytes32), convert(c2[1][0], bytes32), convert(c2[1][1], bytes32),
+        convert(d1[0], bytes32), convert(d1[1], bytes32),
+        convert(d2[0][0], bytes32), convert(d2[0][1], bytes32), convert(d2[1][0], bytes32), convert(d2[1][1], bytes32),
+    )
+    result: Bytes[32] = raw_call(
+        0x0000000000000000000000000000000000000008,
+        input_data,
+        max_outsize=32,
+        is_static_call=True,
+    )
+    return extract32(result, 0, output_type=uint256) != 0
+
+@external
+@view
+def verifyProof(a: uint256[2], b: uint256[2][2], c: uint256[2], input: uint256[N_PUBLIC]) -> bool:
+    assert a[0] < PRIME_Q and a[1] < PRIME_Q, "verifier-aX-gte-prime-q"
+    assert c[0] < PRIME_Q and c[1] < PRIME_Q, "verifier-cX-gte-prime-q"
+    assert b[0][0] < PRIME_Q and b[0][1] < PRIME_Q and b[1][0] < PRIME_Q and b[1][1] < PRIME_Q, "verifier-bX-gte-prime-q"
+
+    # vk_x = IC[0] + sum(input[i] * IC[i + 1])
+    vk_x: uint256[2] = IC[0]
+    for i: uint256 in range(N_PUBLIC):
+        assert input[i] < SNARK_SCALAR_FIELD, "verifier-gte-snark-scalar-field"
+        vk_x = ecadd(vk_x, ecmul(IC[i + 1], input[i]))
+
+    return self._pairing(
+        self._negate(a), b,
+        ALFA1, BETA2,
+        vk_x, GAMMA2,
+        c, DELTA2,
+    )

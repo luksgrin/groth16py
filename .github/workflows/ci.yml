@@ -52,7 +52,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: foundry-rs/foundry-toolchain@v1
-      # §11.2 + §11.4: emit both verifier styles from the library, deploy to anvil, and
+      # Emit both verifier styles (Solidity + Vyper) from the library, deploy to anvil, and
       # confirm verifyProof agrees (genuine -> true, tampered -> false).
-      - run: uv venv && uv pip install maturin && uv run maturin develop
+      - run: uv venv && uv pip install maturin "vyper~=0.4.0" && uv run maturin develop
       - run: bash tests/onchain/parity.sh

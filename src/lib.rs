@@ -34,6 +34,7 @@ pub mod prove;
 pub mod r1cs;
 pub mod setup;
 pub mod solidity;
+pub mod vyper;
 pub mod verify;
 pub mod vk;
 #[cfg(feature = "native")]

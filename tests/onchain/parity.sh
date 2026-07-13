@@ -67,4 +67,37 @@ BAD_S=$(cast call --rpc-url "$RPC" "$ADDR_S" "$SIG" "$A" "$B" "$C" "[$BAD]")
 echo "  snarkjs genuine -> $OK_S, tampered -> $BAD_S"
 [ "$OK_S" = "true" ] && [ "$BAD_S" = "false" ] || { echo "FAIL: snarkjs-style parity"; exit 1; }
 
-echo "PARITY OK: both deployed verifier styles agree with the library (§11.4)"
+# 5. Vyper (0.4.x) verifiers — the SAME proof must verify on both styles, proving the Vyper
+#    emitter is byte-for-byte proof-compatible with the Solidity one. Skipped if vyper is absent.
+VYPER=""
+if command -v vyper >/dev/null 2>&1; then
+    VYPER="vyper"
+elif uv run vyper --version >/dev/null 2>&1; then
+    VYPER="uv run vyper"
+fi
+
+if [ -n "$VYPER" ]; then
+    ( cd "$ROOT" && uv run python -c "
+import groth16py
+vk = groth16py.VerifyingKey.from_snarkjs_file('$VK')
+open('$HERE/src/VerifierBytesVy.vy', 'w').write(vk.to_vyper(style='bytes'))
+open('$HERE/src/VerifierSnarkjsVy.vy', 'w').write(vk.to_vyper(style='snarkjs'))
+" )
+    VADDR_B=$(cast send --rpc-url "$RPC" --private-key "$KEY" --create "$($VYPER -f bytecode "$HERE/src/VerifierBytesVy.vy")" --json | jq -r .contractAddress)
+    echo "deployed Vyper bytes at $VADDR_B"
+    VOK=$(cast call --rpc-url "$RPC" "$VADDR_B" "verifyProof(bytes,uint256[6])(bool)" "$PROOF" "[$INPUTS]")
+    VBAD=$(cast call --rpc-url "$RPC" "$VADDR_B" "verifyProof(bytes,uint256[6])(bool)" "$PROOF" "[$BAD]")
+    echo "  vyper bytes   genuine -> $VOK, tampered -> $VBAD"
+    [ "$VOK" = "true" ] && [ "$VBAD" = "false" ] || { echo "FAIL: vyper bytes-style parity"; exit 1; }
+
+    VADDR_S=$(cast send --rpc-url "$RPC" --private-key "$KEY" --create "$($VYPER -f bytecode "$HERE/src/VerifierSnarkjsVy.vy")" --json | jq -r .contractAddress)
+    echo "deployed Vyper snarkjs at $VADDR_S"
+    VOK_S=$(cast call --rpc-url "$RPC" "$VADDR_S" "$SIG" "$A" "$B" "$C" "[$INPUTS]")
+    VBAD_S=$(cast call --rpc-url "$RPC" "$VADDR_S" "$SIG" "$A" "$B" "$C" "[$BAD]")
+    echo "  vyper snarkjs genuine -> $VOK_S, tampered -> $VBAD_S"
+    [ "$VOK_S" = "true" ] && [ "$VBAD_S" = "false" ] || { echo "FAIL: vyper snarkjs-style parity"; exit 1; }
+else
+    echo "  (vyper not installed — skipping Vyper on-chain parity)"
+fi
+
+echo "PARITY OK: Solidity + Vyper verifier styles agree with the library"

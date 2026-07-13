@@ -85,6 +85,16 @@ impl VerifyingKey {
         Ok(crate::solidity::render(self, pragma, contract_name, style)?)
     }
 
+    /// Emit a **Vyper** verifier (the Vyper 0.4.x counterpart of [`Self::to_solidity`]). `style`
+    /// is `"snarkjs"` (canonical `verifyProof(a, b, c, input)`) or `"bytes"` (websnark/tornado
+    /// `verifyProof(Bytes[256], input)`). `pragma` defaults to `~=0.4.0` (0.4.x). `contract_name`
+    /// is used only in the header comment — a Vyper module is named by its filename.
+    #[pyo3(signature = (pragma = "~=0.4.0", contract_name = "Verifier", style = "snarkjs"))]
+    pub fn to_vyper(&self, pragma: &str, contract_name: &str, style: &str) -> PyResult<String> {
+        let style = crate::solidity::Style::parse(style)?;
+        Ok(crate::vyper::render(self, pragma, contract_name, style)?)
+    }
+
     /// Serialize this VK to a file (arkworks `CanonicalSerialize`), to pin/reproduce it across
     /// runs (§8 B2). Round-trips with [`Self::load`].
     pub fn save(&self, path: &str) -> PyResult<()> {

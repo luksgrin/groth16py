@@ -94,7 +94,9 @@ groth16py.Verifier(vk).verify_snarkjs(proof_json, public_json)     # snarkjs JSO
 
 ### Keys
 
-- `VerifyingKey.from_snarkjs(json) / from_snarkjs_file(path)` · `to_json()` · `to_solidity(style="snarkjs" | "bytes")` · `save(path)` / `load(path)`
+- `VerifyingKey.from_snarkjs(json) / from_snarkjs_file(path)` · `to_json()` · `save(path)` / `load(path)`
+- `to_solidity(pragma="^0.8.29", contract_name="Verifier", style="snarkjs" | "bytes")` — emit a Solidity verifier.
+- `to_vyper(pragma="~=0.4.0", contract_name="Verifier", style="snarkjs" | "bytes")` — emit a **Vyper 0.4.x** verifier. Same VK constants and `(c1, c0)` G2 order as the Solidity output, so one proof verifies against both. `contract_name` is cosmetic (a `.vy` is named by its file).
 - `ProvingKey.save(path)` / `load(path)` — persist the CRS (+ `.wasm`) to reuse without recompiling.
 
 ### Vendored assets

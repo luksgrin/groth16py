@@ -26,6 +26,15 @@ class VerifyingKey:
     ) -> str:
         """Emit a Solidity verifier. `style` is "snarkjs" (canonical, default) or
         "bytes" (websnark/tornado `verifyProof(bytes, uint256[N])`)."""
+    def to_vyper(
+        self,
+        pragma: str = "~=0.4.0",
+        contract_name: str = "Verifier",
+        style: str = "snarkjs",
+    ) -> str:
+        """Emit a Vyper verifier (Vyper 0.4.x). `style` is "snarkjs" (canonical
+        `verifyProof(a, b, c, input)`, default) or "bytes" (`verifyProof(Bytes[256], input)`).
+        `contract_name` is used only in the header comment (a Vyper module is named by its file)."""
     def save(self, path: str) -> None:
         """Serialize this VK to a file (arkworks CanonicalSerialize); round-trips with `load`."""
     @staticmethod

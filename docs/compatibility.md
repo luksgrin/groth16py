@@ -15,6 +15,7 @@ groth16py is designed to interoperate with the existing Groth16 ecosystem byte-f
 | Ethereum `bytes` proof (`uint256[8]`) | ✅ | ✅ | the Fp2 word swap |
 | `Verifier.sol` (snarkjs `(a,b,c)`) | — | ✅ | `to_solidity(style="snarkjs")` |
 | `Verifier.sol` (websnark/tornado `bytes`) | — | ✅ | `to_solidity(style="bytes")` |
+| `Verifier.vy` (Vyper 0.4.x, both ABIs) | — | ✅ | `to_vyper(style="snarkjs" \| "bytes")` |
 
 ## Targeting a deployed verifier (Mode A)
 

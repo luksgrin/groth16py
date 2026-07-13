@@ -25,7 +25,7 @@ exists (see [the toolchain landscape](#the-toolchain-landscape)).
 | **Prove (modern)** | fully in-process from `.circom` — circom-2 compiler + `wasmi`, no wasmer/protoc/Node |
 | **Prove (legacy)** | import a websnark `.bin` or snarkjs-0.1.x `.json` key and produce proofs a **deployed** verifier accepts; circom-1 witness runs in a pure-Rust JS engine — no Node |
 | **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
-| **Solidity export** | general over any BN254 VK; canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants byte-for-byte; anvil-verified |
+| **Verifier export** | **Solidity** *and* **Vyper (0.4.x)**, general over any BN254 VK; canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants byte-for-byte; both anvil-verified against the same proof |
 | **Pure Rust** | no wasmer, no protoc, no clang; `abi3` wheels install with no toolchain |
 
 
@@ -204,15 +204,28 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
   in seconds.
 
 
-## Solidity verifier styles
+## Verifier export — Solidity & Vyper
 
-The emitter is a **template substitution**, not a reimplementation, and is general over any
-BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized):
+The emitters are **template substitutions**, not reimplementations, and are general over any
+BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized). Two languages, two
+ABI styles each:
 
-- `style="snarkjs"` (default) — canonical `verifyProof(uint[2], uint[2][2], uint[2], uint[N])`,
-  matching `snarkjs zkey export solidityverifier`. Use for fresh deployments.
-- `style="bytes"` — websnark/tornado `verifyProof(bytes, uint256[N])`, decoding `uint256[8]`
-  with the Fp2 word order. Reproduces a deployed tornado verifier's constants byte-for-byte.
+```python
+vk.to_solidity(style="snarkjs")   # or "bytes"        → Solidity (default pragma ^0.8.29)
+vk.to_vyper(style="snarkjs")      # or "bytes"        → Vyper 0.4.x (default pragma ~=0.4.0)
+```
+
+- `style="snarkjs"` (default) — canonical `verifyProof(a, b, c, input)`, matching
+  `snarkjs zkey export solidityverifier`. Use for fresh deployments.
+- `style="bytes"` — websnark/tornado `verifyProof(bytes, input)`, decoding `uint256[8]` with the
+  Fp2 word order. Reproduces a deployed tornado verifier's constants byte-for-byte.
+
+The **Vyper** emitter targets **0.4.x only** (`~=0.4.0`): G1 add/mul use the `ecadd`/`ecmul`
+builtins (alt_bn128 precompiles 6/7) and the pairing calls precompile 8 via `raw_call`. It emits
+the same VK constants and `(c1, c0)` G2 order as the Solidity emitter, so **one proof verifies
+across both** — validated on anvil (genuine → true, tampered → false) for all four combinations.
+(`contract_name` is cosmetic in Vyper — a `.vy` module is named by its filename — so it appears
+only in the header comment.)
 
 
 ## Potential improvements
