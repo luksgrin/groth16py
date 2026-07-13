@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "groth16py"
-version = "0.1.0"
+version = "0.2.0"
 description = "arkworks-backed Python library for BN254 Groth16: setup, witness, prove, verify, Solidity verifier export — no Node.js"
 readme = "README.md"
 requires-python = ">=3.9"

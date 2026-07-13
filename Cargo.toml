@@ -1,6 +1,6 @@
 [package]
 name = "groth16py"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # GPL-3.0 to match the circom compiler crates linked for in-process witness graph building.
 license = "GPL-3.0"
