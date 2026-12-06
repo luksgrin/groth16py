@@ -1,7 +1,9 @@
 """groth16py — arkworks-backed Groth16 for Python (no Node.js), over BLS12-381 and BN254.
 
 Full lifecycle: setup, witness generation, prove, verify, and Solidity/Vyper verifier
-export. The curve is a parameter (`curve="bn254"` default, or `curve="bls12-381"`) of every
+export. Since 0.4 it also writes the snarkjs `.zkey` / `.wtns` files and converts snarkjs proof
+JSON to calldata, so an external prover (snarkjs, rapidsnark, or groth16-zorch on a GPU) can do
+the proving step. The curve is a parameter (`curve="bn254"` default, or `curve="bls12-381"`) of every
 function that creates keys; keys remember their curve (`.curve`) and everything else
 dispatches on it. BLS12-381 is recommended for new deployments; BN254 is kept for
 compatibility with existing ones. The heavy crypto lives in the compiled Rust extension
@@ -18,10 +20,12 @@ from ._groth16py import (  # noqa: F401
     VerifyingKey,
     WitnessError,
     __version__,
+    calldata_to_snarkjs,
     export_zkey,
     prove_wtns,
     scalar_field,
     setup,
+    snarkjs_to_calldata,
 )
 
 __all__ = [
@@ -31,6 +35,8 @@ __all__ = [
     "setup",
     "prove_wtns",
     "export_zkey",
+    "snarkjs_to_calldata",
+    "calldata_to_snarkjs",
     "scalar_field",
     "SUPPORTED_CURVES",
     "circomlib_path",
