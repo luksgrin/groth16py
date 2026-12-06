@@ -2,6 +2,7 @@
 
 use ark_ec::pairing::Pairing;
 use ark_groth16::Groth16;
+use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
@@ -39,6 +40,22 @@ pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarFie
                 r1cs: r1cs.clone(),
                 witness: Some(witness),
             };
+            // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
+            // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
+            // fails to verify. Check it here and report it as a witness error instead.
+            let cs = ConstraintSystem::<E::ScalarField>::new_ref();
+            circuit
+                .clone()
+                .generate_constraints(cs.clone())
+                .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
+            if let Some(unsatisfied) = cs
+                .which_is_unsatisfied()
+                .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
+            {
+                return Err(Error::Witness(format!(
+                    "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
+                )));
+            }
             let mut rng = rand::thread_rng();
             Groth16::<E>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
                 .map_err(|e| Error::Setup(format!("proving failed: {e}")))?

@@ -82,6 +82,16 @@ fn tampered_proofs_are_rejected() {
 }
 
 #[test]
+fn unsatisfying_witness_is_a_witness_error() {
+    let (pk, _vk) = setup_from_r1cs(mul_r1cs()).unwrap();
+    // Claim 3 * 4 == 13: a well-shaped witness that violates the circuit's one constraint.
+    let mut bad = witness(3, 4);
+    bad[1] = Fr::from(13u64);
+    let err = prove_with_witness(&pk, bad).unwrap_err().to_string();
+    assert!(err.contains("witness error") && err.contains("do not satisfy"), "{err}");
+}
+
+#[test]
 fn witness_on_the_wrong_curve_is_rejected() {
     let (pk, _vk) = setup_from_r1cs(mul_r1cs()).unwrap();
     let bn_witness = vec![ark_bn254::Fr::from(1u64); 4];

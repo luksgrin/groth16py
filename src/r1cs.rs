@@ -216,6 +216,7 @@ fn read_u64<T: AsRef<[u8]>>(cur: &mut Cursor<T>) -> Result<u64> {
 
 /// An R1CS circuit for `ark-groth16`: the constraint structure, plus an optional full
 /// witness assignment (index 0 == `1`) that is present when proving and absent at setup.
+#[derive(Clone)]
 pub struct R1csCircuit<F = Fr> {
     pub r1cs: R1cs<F>,
     pub witness: Option<Vec<F>>,
