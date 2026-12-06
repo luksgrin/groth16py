@@ -16,3 +16,9 @@
   yields proofs that verify under its VK.
 - **`mul_vk.json`** — snarkjs's exported `verification_key.json` for `mul.zkey` (modern
   `vk_alpha_1` spelling); the imported VK must equal it.
+- **`v0_3/`** — key files written by groth16py **0.3.0** (arkworks 0.5) for `mul.circom`:
+  `setup_circom` proving/verifying keys and a proof (`a=3, b=11`, public `c=33`) on BN254 and
+  BLS12-381, and the `import_zkey("mul.zkey", "mul.circom")` key, all saved with
+  `ProvingKey.save` / `VerifyingKey.save`. `tests/test_compat_v0_3.py` checks that later
+  versions still load them, prove with them, verify the old proofs and re-save them
+  byte-for-byte. Regenerate only with groth16py 0.3.0 (they are a compatibility record).
