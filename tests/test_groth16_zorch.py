@@ -57,8 +57,10 @@ def run_recipe(workdir: Path, circuit: str, link_libraries: list, inputs: dict):
     g.export_zkey(pk, str(workdir / "circuit.zkey"))
     (workdir / "verification_key.json").write_text(vk.to_json())
     (workdir / "Verifier.vy").write_text(vk.to_vyper(style="bytes"))
+    pk.save(str(workdir / "circuit.pk"))
 
     # --- 2. Per proof: write the witness ---------------------------------------------------
+    pk = g.ProvingKey.load(str(workdir / "circuit.pk"))
     expected_public = g.generate_witness(pk, inputs, str(workdir / "witness.wtns"))
 
     # --- 3. Prove with groth16-zorch -------------------------------------------------------
