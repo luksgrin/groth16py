@@ -1,10 +1,11 @@
 [package]
 name = "groth16py"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 # GPL-3.0 to match the circom compiler crates linked for in-process witness graph building.
 license = "GPL-3.0"
-description = "arkworks-backed Python library for BN254 Groth16 (setup, witness, prove, verify, Solidity export)"
+description = "arkworks-backed Python library for Groth16 over BLS12-381 and BN254 (setup, witness, prove, verify, Solidity/Vyper export)"
+keywords = ["groth16", "zk-snark", "bls12-381", "bn254", "circom"]
 repository = "https://github.com/luksgrin/groth16py"
 readme = "README.md"
 

@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "groth16py"
-version = "0.2.0"
-description = "arkworks-backed Python library for BN254 Groth16: setup, witness, prove, verify, Solidity verifier export — no Node.js"
+version = "0.3.0"
+description = "arkworks-backed Python library for Groth16 over BLS12-381 and BN254: setup, witness, prove, verify, Solidity/Vyper verifier export — no Node.js"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "GPL-3.0" }
 authors = [{ name = "luksgrin", email = "lucas@spearbit.com" }]
-keywords = ["groth16", "zk", "snark", "arkworks", "bn254", "circom", "ethereum"]
+keywords = ["groth16", "zk", "snark", "arkworks", "bls12-381", "bn254", "eip-2537", "circom", "vyper", "ethereum"]
 classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Programming Language :: Rust",
