@@ -12,13 +12,13 @@
 use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ff::Zero;
 use ark_groth16::{ProvingKey, VerifyingKey};
-use ark_relations::r1cs::ConstraintMatrices;
 use num_bigint::BigUint;
 use serde_json::Value;
 use std::str::FromStr;
 
 use crate::encoding::{fr_from_dec_str, PRIME_Q_DEC};
 use crate::error::{Error, Result};
+use crate::r1cs::ConstraintMatrices;
 
 fn field_q() -> BigUint {
     BigUint::from_str(PRIME_Q_DEC).expect("q")

@@ -13,12 +13,11 @@ use std::io::{Cursor, Read, Write};
 use ark_ec::pairing::Pairing;
 use ark_ff::PrimeField;
 use ark_groth16::ProvingKey as ArkProvingKey;
-use ark_relations::r1cs::ConstraintMatrices;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 
 use crate::curve::{Curve, CurveSpec};
 use crate::error::{Error, Result};
-use crate::r1cs::{Constraint, R1cs};
+use crate::r1cs::{Constraint, ConstraintMatrices, R1cs};
 use crate::setup::{AnyPk, PkData, ProvingKey, ProvingSource};
 use crate::{dispatch, with_curve};
 

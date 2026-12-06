@@ -233,7 +233,7 @@ pub trait CurveSpec: Pairing {
     #[cfg(feature = "native")]
     fn prove_legacy_crs(
         _pk: &ark_groth16::ProvingKey<Self>,
-        _matrices: &ark_relations::r1cs::ConstraintMatrices<Self::ScalarField>,
+        _matrices: &crate::r1cs::ConstraintMatrices<Self::ScalarField>,
         _witness: &[Self::ScalarField],
     ) -> Result<Proof<Self>> {
         Err(Error::Curve(format!(
@@ -311,7 +311,7 @@ impl CurveSpec for Bn254 {
     #[cfg(feature = "native")]
     fn prove_legacy_crs(
         pk: &ark_groth16::ProvingKey<Self>,
-        matrices: &ark_relations::r1cs::ConstraintMatrices<Self::ScalarField>,
+        matrices: &crate::r1cs::ConstraintMatrices<Self::ScalarField>,
         witness: &[Self::ScalarField],
     ) -> Result<Proof<Self>> {
         crate::websnark::prove_websnark(pk, matrices, witness)

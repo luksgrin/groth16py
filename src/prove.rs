@@ -2,7 +2,7 @@
 
 use ark_ec::pairing::Pairing;
 use ark_groth16::Groth16;
-use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
+use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystem};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 

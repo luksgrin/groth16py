@@ -6,7 +6,7 @@
 //! single-party `setup`.
 //!
 //! Adapted from `ark-circom` (arkworks-rs/circom-compat, MIT/Apache — GPL-compatible) for
-//! arkworks 0.5. The load-bearing subtlety is the field encoding: snarkjs stores curve
+//! arkworks 0.5/0.6. The load-bearing subtlety is the field encoding: snarkjs stores curve
 //! coordinates in **Montgomery form**, so we set them via `Fq::new_unchecked` (no extra
 //! multiply by R), and coefficients are stored times `R^2`, undone in `deserialize_fr`.
 
@@ -16,11 +16,11 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ff::{BigInt, PrimeField, Zero};
 use ark_groth16::{ProvingKey, VerifyingKey};
-use ark_relations::r1cs::ConstraintMatrices;
 use ark_serialize::CanonicalDeserialize;
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::{Error, Result};
+use crate::r1cs::ConstraintMatrices;
 
 type BigInteger = BigInt<4>; // BN254 field elements are 256-bit
 

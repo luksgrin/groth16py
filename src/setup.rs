@@ -16,11 +16,11 @@ pub(crate) enum ProvingSource<F: ark_ff::Field> {
     Native(R1cs<F>),
     /// Imported snarkjs ceremony `.zkey`: prove via `CircomReduction` + these matrices (§8).
     #[cfg(feature = "native")]
-    Ceremony(Box<ark_relations::r1cs::ConstraintMatrices<F>>),
+    Ceremony(Box<crate::r1cs::ConstraintMatrices<F>>),
     /// Imported legacy websnark/snarkjs-0.1.x key (BN254 only): prove via the manual g=7/g=5
     /// prover ([`crate::websnark`]), which auto-detects the CRS's FFT domain.
     #[cfg(feature = "native")]
-    Legacy(Box<ark_relations::r1cs::ConstraintMatrices<F>>),
+    Legacy(Box<crate::r1cs::ConstraintMatrices<F>>),
 }
 
 /// The curve-specific contents of a [`ProvingKey`]: the arkworks CRS, the optional circom

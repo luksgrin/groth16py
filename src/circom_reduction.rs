@@ -5,18 +5,19 @@
 //! this reduction, or the proof won't verify.
 //!
 //! Adapted from `ark-circom`'s `qap.rs` (arkworks-rs/circom-compat, MIT/Apache) to the
-//! arkworks 0.5 `R1CSToQAP` trait (`ConstraintMatrices` instead of the git-HEAD `&[Matrix]`,
-//! and sequential iterators instead of rayon).
+//! arkworks 0.6 `R1CSToQAP` trait (matrices passed as `&[Matrix]`, sequential iterators
+//! instead of rayon).
 
 use ark_ec::pairing::Pairing;
 use ark_ff::PrimeField;
 use ark_groth16::r1cs_to_qap::{evaluate_constraint, LibsnarkReduction, R1CSToQAP};
 use ark_groth16::{Groth16, ProvingKey, Proof};
 use ark_poly::EvaluationDomain;
-use ark_relations::r1cs::{ConstraintMatrices, ConstraintSystemRef, SynthesisError};
+use ark_relations::gr1cs::{ConstraintSystemRef, Matrix, SynthesisError};
 use ark_std::UniformRand;
 
 use crate::error::Error;
+use crate::r1cs::ConstraintMatrices;
 
 /// Prove against an imported ceremony CRS + matrices using snarkjs's reduction (§8). The
 /// `witness` is the full assignment (index 0 == `1`), in the circuit's wire order.
@@ -28,11 +29,14 @@ pub fn prove_ceremony<E: Pairing>(
     let mut rng = rand::thread_rng();
     let r = E::ScalarField::rand(&mut rng);
     let s = E::ScalarField::rand(&mut rng);
+    // arkworks 0.6 takes the matrices as a slice `[A, B, ...]`; this reduction reads only A and
+    // B (C is implied by A·B on a satisfying witness).
+    let ab = [matrices.a.clone(), matrices.b.clone()];
     Groth16::<E, CircomReduction>::create_proof_with_reduction_and_matrices(
         pk,
         r,
         s,
-        matrices,
+        &ab,
         matrices.num_instance_variables,
         matrices.num_constraints,
         witness,
@@ -55,7 +59,7 @@ impl R1CSToQAP for CircomReduction {
     }
 
     fn witness_map_from_matrices<F: PrimeField, D: EvaluationDomain<F>>(
-        matrices: &ConstraintMatrices<F>,
+        matrices: &[Matrix<F>],
         num_inputs: usize,
         num_constraints: usize,
         full_assignment: &[F],
@@ -69,8 +73,8 @@ impl R1CSToQAP for CircomReduction {
         let mut b = vec![zero; domain_size];
 
         for i in 0..num_constraints {
-            a[i] = evaluate_constraint(&matrices.a[i], full_assignment);
-            b[i] = evaluate_constraint(&matrices.b[i], full_assignment);
+            a[i] = evaluate_constraint(&matrices[0][i], full_assignment);
+            b[i] = evaluate_constraint(&matrices[1][i], full_assignment);
         }
         for i in 0..num_inputs {
             a[num_constraints + i] = full_assignment[i];
