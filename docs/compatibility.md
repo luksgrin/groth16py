@@ -12,10 +12,16 @@ groth16py is designed to interoperate with the existing Groth16 ecosystem byte-f
 | snarkjs 0.1.x `"groth"` PK JSON | ✅ import | — | projective, `z==0` infinity |
 | websnark `.bin` PK | ✅ import | — | Montgomery, `(0,1)` infinity |
 | snarkjs / websnark VK JSON | ✅ | ✅ (`to_json`) | |
-| Ethereum `bytes` proof (`uint256[8]`) | ✅ | ✅ | the Fp2 word swap |
+| Ethereum `bytes` proof, BN254 (`uint256[8]`) | ✅ | ✅ | the Fp2 word swap |
+| Ethereum `bytes` proof, BLS12-381 (512 B, EIP-2537) | ✅ | ✅ | `A ‖ B ‖ C`, Fp2 as `c0 ‖ c1` |
+| circom-2 `--prime bls12381` (`.r1cs`, `.wtns`, `.wasm`) | ✅ | — | `setup_circom(..., curve="bls12-381")` |
+| snarkjs VK JSON `"curve": "bls12381"` | ✅ | ✅ (`to_json`) | |
 | `Verifier.sol` (snarkjs `(a,b,c)`) | — | ✅ | `to_solidity(style="snarkjs")` |
 | `Verifier.sol` (websnark/tornado `bytes`) | — | ✅ | `to_solidity(style="bytes")` |
 | `Verifier.vy` (Vyper 0.4.x, both ABIs) | — | ✅ | `to_vyper(style="snarkjs" \| "bytes")` |
+| `Verifier.vy` BLS12-381 (EIP-2537) | — | ✅ | `to_vyper()` on a BLS12-381 key |
+
+The legacy rows (circom-1, websnark, snarkjs-0.1.x, `.zkey`) are BN254-only; everything else works on both curves.
 
 ## Targeting a deployed verifier (Mode A)
 
@@ -59,6 +65,7 @@ Every compatibility claim is exercised:
 | Layer | What is checked | Against |
 |---|---|---|
 | verifier parity | emitted `Verifier.sol` (both ABIs) `verifyProof` agrees with the library — genuine → true, tampered → false | deployed on **anvil** |
+| BLS12-381 verifier | emitted EIP-2537 `Verifier.vy`: genuine → true; wrong input / wrong proof → false; off-curve, off-subgroup, bad padding, wrong length, input ≥ r → revert | **titanoboa** (py-evm Prague) in `pytest`, and **anvil** (Prague) in the parity job |
 | deployed Mode A | `prove_legacy` proof accepted by the **deployed** Tornado verifier | anvil `verifyProof == true` |
 | wire fidelity | `compile_legacy` output == committed `withdraw.json` (`constraints` + `signalName2Idx`) | byte comparison |
 | witness | in-process circom-1 witness == snarkjs 0.1.20's (28 300 signals) | byte comparison |

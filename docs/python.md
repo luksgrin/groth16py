@@ -15,6 +15,20 @@ maturin build --release
 pip install target/wheels/groth16py-*.whl
 ```
 
+## Choosing a curve
+
+Every function that creates keys takes `curve: str = "bn254"`; the valid ids are `groth16py.SUPPORTED_CURVES == ("bn254", "bls12-381")`. **Use `"bls12-381"` for new circuits** — BN254 is the default only so 0.2.x code keeps working. Keys know their curve (`pk.curve`, `vk.curve`, `Verifier(vk).curve`) and everything downstream dispatches on it:
+
+```python
+pk, vk = groth16py.setup_circom("circuit.circom", curve="bls12-381")
+proof = groth16py.prove(pk, inputs)                # 512 bytes: A(128) || B(256) || C(128)
+groth16py.Verifier(vk).verify(proof, public_inputs)
+r = groth16py.scalar_field("bls12-381")            # public inputs must be < r
+open("Verifier.vy", "w").write(vk.to_vyper())     # verifyProof(Bytes[512], uint256[N])
+```
+
+Unknown ids, and a `.r1cs` / `.wtns` / `.wasm` compiled for a different prime than the key's, raise `ValueError`. The legacy (circom-1 / websnark / snarkjs-0.1.x) and `.zkey` paths are BN254-only. circomlib's gadgets (Poseidon, MiMC, Pedersen, BabyJubJub, `aliascheck`, ...) are BN254-specific — see [Concepts](concepts.md#curves).
+
 ## Track 2 — modern (circom-2), fresh circuit
 
 Everything in-process: compile → single-party setup → witness → prove → verify → emit a verifier. The vendored circom-2 circuit and circomlib mean nothing is external.
@@ -69,35 +83,41 @@ groth16py.Verifier(vk).verify_snarkjs(proof_json, public_json)     # snarkjs JSO
 
 ### Setup & import
 
-- `setup_circom(circom_path, link_libraries=[]) -> (ProvingKey, VerifyingKey)` — compile a circom-2 source in-process, then single-party setup. Dev-grade.
-- `setup(r1cs_path) -> (ProvingKey, VerifyingKey)` — single-party setup from a `.r1cs`. Dev-grade.
-- `import_zkey(zkey_path, circom_path=None, link_libraries=[]) -> (ProvingKey, VerifyingKey)` — import a snarkjs ceremony `.zkey` (the production path). Pass `circom_path` to also carry the `.wasm` for `prove`.
-- `import_websnark_pk(bin_path, vk_json_path, circuit_json_path) -> (ProvingKey, VerifyingKey)` — the **deployed** websnark `.bin` key.
-- `import_snarkjs_pk(pk_json_path, vk_json_path) -> (ProvingKey, VerifyingKey)` — a snarkjs-0.1.x `"groth"` JSON key.
+- `setup_circom(circom_path, link_libraries=[], curve="bn254") -> (ProvingKey, VerifyingKey)` — compile a circom-2 source in-process over `curve`'s scalar field (`--prime bn128` / `bls12381`), then single-party setup. Dev-grade.
+- `setup(r1cs_path, curve="bn254") -> (ProvingKey, VerifyingKey)` — single-party setup from a `.r1cs` (its prime must match `curve`). Dev-grade.
+- `import_zkey(zkey_path, circom_path=None, link_libraries=[], curve="bn254") -> (ProvingKey, VerifyingKey)` — import a snarkjs ceremony `.zkey` (the production path). Pass `circom_path` to also carry the `.wasm` for `prove`. BN254 only.
+- `import_websnark_pk(bin_path, vk_json_path, circuit_json_path, curve="bn254") -> (ProvingKey, VerifyingKey)` — the **deployed** websnark `.bin` key. BN254 only.
+- `import_snarkjs_pk(pk_json_path, vk_json_path, curve="bn254") -> (ProvingKey, VerifyingKey)` — a snarkjs-0.1.x `"groth"` JSON key. BN254 only.
+
+### Curves
+
+- `SUPPORTED_CURVES: tuple[str, ...]` — `("bn254", "bls12-381")`.
+- `scalar_field(curve="bn254") -> int` — the scalar-field modulus `r`.
 
 ### Compile
 
-- `compile_legacy(circom_path, link_libraries=[], out=None) -> str` — compile a **circom-1** source (runs `circom@0.0.35` under boa), wire-identical to the original. Returns the circuit JSON; writes to `out` if given.
+- `compile_legacy(circom_path, link_libraries=[], out=None, curve="bn254") -> str` — compile a **circom-1** source (runs `circom@0.0.35` under boa), wire-identical to the original. Returns the circuit JSON; writes to `out` if given. BN254 only.
 
 ### Prove
 
 - `prove(pk, inputs) -> bytes` — circom-2 witness (wasmi) + prove; needs a `pk` from `setup_circom` / `import_zkey(..., circom)`.
-- `prove_legacy(pk, circuit_json_path, inputs) -> bytes` — circom-1 witness (boa) + legacy prove.
+- `prove_legacy(pk, circuit_json_path, inputs) -> bytes` — circom-1 witness (boa) + legacy prove (BN254 keys only).
 - `prove_wtns(pk, wtns_path) -> bytes` — prove from a precomputed `.wtns`.
 
-`inputs` maps each named signal to an `int` or nested lists of `int`. All return the Ethereum `bytes` proof blob (`uint256[8]`).
+`inputs` maps each named signal to an `int` or nested lists of `int`. All return the Ethereum `bytes` proof blob for the key's curve: BN254 — 256 bytes (`uint256[8]`, G2 words `(c1, c0)`); BLS12-381 — 512 bytes, `A (G1, 128) || B (G2, 256) || C (G1, 128)` in EIP-2537 encoding (64-byte big-endian `Fp` with 16 zero bytes on top, `Fp2` as `c0 || c1`, infinity = zeros).
 
 ### Verify
 
-- `Verifier(vk).verify(proof: bytes, public_inputs: list[int]) -> bool`
+- `Verifier(vk).verify(proof: bytes, public_inputs: list[int]) -> bool` — malformed proofs (wrong length, bad encoding, off-curve / out-of-subgroup points) and inputs `>= r` raise `EncodingError`.
+- `Verifier(vk).curve -> str`
 - `Verifier(vk).verify_snarkjs(proof_json: str, public_json: str) -> bool`
 
 ### Keys
 
-- `VerifyingKey.from_snarkjs(json) / from_snarkjs_file(path)` · `to_json()` · `save(path)` / `load(path)`
-- `to_solidity(pragma="^0.8.29", contract_name="Verifier", style="snarkjs" | "bytes")` — emit a Solidity verifier.
-- `to_vyper(pragma="~=0.4.0", contract_name="Verifier", style="snarkjs" | "bytes")` — emit a **Vyper 0.4.x** verifier. Same VK constants and `(c1, c0)` G2 order as the Solidity output, so one proof verifies against both. `contract_name` is cosmetic (a `.vy` is named by its file).
-- `ProvingKey.save(path)` / `load(path)` — persist the CRS (+ `.wasm`) to reuse without recompiling.
+- `VerifyingKey.from_snarkjs(json) / from_snarkjs_file(path)` · `to_json()` · `save(path)` / `load(path)` · `.curve` · `.n_public` — the snarkjs `"curve"` field (`"bn128"` / `"bls12381"`) selects the curve; `save` writes a curve tag and 0.2.x files (untagged) load as BN254.
+- `to_solidity(pragma="^0.8.29", contract_name="Verifier", style=None)` — emit a Solidity verifier (BN254; `style` `"snarkjs"` default or `"bytes"`). Raises `ValueError` on a BLS12-381 key.
+- `to_vyper(pragma="~=0.4.0", contract_name="Verifier", style=None)` — emit a **Vyper 0.4.x** verifier. BN254: `style` `"snarkjs"` (default) or `"bytes"`, same VK constants and `(c1, c0)` G2 order as the Solidity output, so one proof verifies against both. BLS12-381: `verifyProof(proof: Bytes[512], input: uint256[N]) -> bool` on the EIP-2537 precompiles (only the `"bytes"` style). `contract_name` is cosmetic (a `.vy` is named by its file).
+- `ProvingKey.save(path)` / `load(path)` · `.curve` — persist the CRS (+ `.wasm`) to reuse without recompiling.
 
 ### Vendored assets
 

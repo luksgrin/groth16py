@@ -2,7 +2,7 @@
 
 ## The idea
 
-A Groth16 proof is a constant-size argument that a witness satisfies an arithmetic circuit. The circuit is compiled to an R1CS (a system of constraints $A\vec z \circ B\vec z = C\vec z$), turned into a **QAP**, and a one-time **trusted setup** produces a proving key (a CRS) and a verifying key. Proving reduces to a few multi-scalar multiplications over BN254 plus one quotient polynomial
+A Groth16 proof is a constant-size argument that a witness satisfies an arithmetic circuit. The circuit is compiled to an R1CS (a system of constraints $A\vec z \circ B\vec z = C\vec z$), turned into a **QAP**, and a one-time **trusted setup** produces a proving key (a CRS) and a verifying key. Proving reduces to a few multi-scalar multiplications over the pairing curve (BLS12-381 or BN254) plus one quotient polynomial
 
 $$
 H(x) \;=\; \frac{A(x)\,B(x) - C(x)}{Z(x)},
@@ -74,6 +74,30 @@ Three different $H$ layouts for the same circuit:
 | `CircomReduction` | snarkjs modern `.zkey` |
 | top-$N$ coefficients of $A\cdot B$ on the $g$-domain | websnark / snarkjs-0.1.x |
 
+## Curves
+
+groth16py's Groth16 core is generic over the pairing curve (arkworks' `Pairing`); the curve is chosen when keys are created (`curve="bls12-381"` or the default `curve="bn254"`) and travels with the keys from then on.
+
+| | BLS12-381 | BN254 |
+|---|---|---|
+| status | **recommended** (~128-bit) | compatibility only (~100-bit; the Ethereum Foundation advised on 2026-12-06 that it be treated as insecure) |
+| circom prime | `bls12381` | `bn128` |
+| proof bytes | 512 — `A ‖ B ‖ C`, EIP-2537 points | 256 — `uint256[8]`, EIP-197 words |
+| Ethereum precompiles | EIP-2537: G1MSM `0x0c`, PAIRING_CHECK `0x0f` (+ `0x0b`, `0x0d`, `0x0e`, `0x10`, `0x11`) | `0x06`, `0x07`, `0x08` |
+| verifier export | Vyper | Solidity, Vyper |
+
+**EIP-2537 encoding.** A base-field element is 64 bytes big-endian with the top 16 bytes zero and value $< p$; an $\mathbb{F}_{p^2}$ element $c_0 + c_1 u$ is $c_0 \| c_1$ (BN254's EIP-197 puts $c_1$ first); a point is $x \| y$, the point at infinity all zeros. The MSM and pairing precompiles reject points that are off-curve or outside the prime-order subgroup.
+
+**The on-chain check.** The emitted Vyper contract computes $\mathrm{vk}_x = \mathrm{IC}_0 + \sum_i x_i \mathrm{IC}_{i+1}$ with one G1MSM call and then checks
+
+$$
+e(A, B)\; e(\alpha, -\beta)\; e(\mathrm{vk}_x, -\gamma)\; e(C, -\delta) = 1
+$$
+
+with one PAIRING_CHECK call. Negating the *VK's* G2 points at emit time (instead of negating $A$ on-chain) means the contract never does 381-bit field arithmetic, which would not fit a `uint256`.
+
+**circomlib.** The vendored circomlib is BN254-specific (Poseidon/MiMC constants, BabyJubJub-based Pedersen/EdDSA, 254-bit range checks such as `aliascheck`). It compiles for `bls12381` but is not meaningful or sound there; use it with BN254 only.
+
 ## How groth16py replicates each
 
 ```mermaid
@@ -101,6 +125,6 @@ flowchart TD
 | modern `.zkey` proving | `CircomReduction` | `import_zkey` + `prove` |
 | websnark / snarkjs-0.1.x proving | manual **g=7/g=5 NTT** prover, domain auto-detected | `import_websnark_pk` / `import_snarkjs_pk` + `prove_legacy` |
 | key encodings | encoding adapters | the importers |
-| verifier | pure-arkworks pairing + both Solidity ABIs | `Verifier`, `to_solidity` |
+| verifier | pure-arkworks pairing + both Solidity ABIs (BN254), Vyper on alt_bn128 or EIP-2537 | `Verifier`, `to_solidity`, `to_vyper` |
 
 The one place groth16py breaks its "composition, not reimplementation" rule is legacy proving — no maintained crate reproduces websnark's $g=7$ construction, so it is written from scratch (see the [Rust guide](rust.md)). Everywhere else, a capability maps to an existing arkworks or circom crate, and this project is glue.

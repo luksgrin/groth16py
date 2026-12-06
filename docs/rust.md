@@ -27,9 +27,11 @@ The published wheels enable `native`. `cargo test` uses the default features so 
 
 | Module | Role |
 |---|---|
-| `encoding` | snarkjs/websnark/zkey ↔ arkworks: Montgomery, Fp2 order, infinity conventions, Ethereum `bytes` |
+| `curve` | `Curve` ids, the `CurveSpec` per-curve glue trait, and the `with_curve!` / `dispatch!` / `curve_enum!` macros |
+| `encoding` | snarkjs/websnark/zkey ↔ arkworks for BN254: Montgomery, Fp2 order, infinity conventions, Ethereum `bytes`; generic scalar-field bounds |
+| `bls12_381` | EIP-2537 byte encoding (512-byte proofs) and the snarkjs codec for BLS12-381 |
 | `verify` | the pairing check (`prepare` + `verify_core`) — WASM-free |
-| `vk` / `solidity` | verifying key + `to_solidity` (snarkjs and websnark ABIs) |
+| `vk` / `solidity` / `vyper` | verifying key + `to_solidity` (BN254: snarkjs and websnark ABIs) + `to_vyper` (BN254, and BLS12-381 on EIP-2537) |
 | `setup` / `r1cs` | single-party setup, R1CS parsing, and the importers |
 | `prove` / `circom_reduction` | proving; the snarkjs `.zkey` (`CircomReduction`) path |
 | `websnark` | the manual **g=7/g=5 NTT** legacy prover with FFT-domain auto-detection |
@@ -38,12 +40,28 @@ The published wheels enable `native`. `cargo test` uses the default features so 
 | `circom1` / `circom1_compile` | circom-1 witness + compile, run under `boa` |
 | `persist` | `ProvingKey`/`VerifyingKey` serialization |
 
+## Curves
+
+The Groth16 core is generic over `ark_ec::pairing::Pairing`. `R1cs<F>`, `R1csCircuit<F>`, `parse_r1cs_as::<F>`, `parse_wtns_as::<F>`, `wasm_witness::generate_as::<F>` and `compile::compile_for(.., curve)` work over any supported scalar field; the 0.2.x names (`parse_r1cs`, `read_wtns`, `generate`, `compile`, `verify::prepare`, `VerifyingKey::to_ark`) keep their BN254 meaning. At the PyO3 boundary keys hold a per-curve enum (`AnyVk`, `AnyPk`, `AnyPvk`) and dispatch with `dispatch!`.
+
+Adding a curve is local to `src/curve.rs`: a `Curve` variant (id, tag, circom prime, modulus), an arm in each of the three macros, and `impl CurveSpec` (proof byte encoding, snarkjs codec, enum projections) + `impl CurveScalar`.
+
 ## Using the core
 
 ```rust
 // Verify: pure arkworks, no witness, no WASM.
-let pvk = groth16py::verify::prepare(&vk);
+let pvk = groth16py::verify::prepare_as::<ark_bls12_381::Bls12_381>(&vk)?;
 let ok  = groth16py::verify::verify_core(&pvk, &proof, &public_inputs)?;
+
+// Or, curve-agnostic over the Ethereum proof bytes:
+let ok = groth16py::verify::verify_eth_bytes_dec(&vk, &proof_bytes, &public_decimals)?;
+```
+
+```rust
+// Setup + prove over BLS12-381: the R1CS's field picks the curve.
+let r1cs = groth16py::r1cs::parse_r1cs_as::<ark_bls12_381::Fr>(&r1cs_bytes)?;
+let (pk, vk) = groth16py::setup::setup_from_r1cs(r1cs)?;
+let proof: Vec<u8> = groth16py::prove::prove_with_witness(&pk, witness)?; // 512 bytes
 ```
 
 ```rust
