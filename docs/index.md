@@ -19,6 +19,8 @@ The Python package is on [**PyPI**](https://pypi.org/project/groth16py/): `pip i
   [Concepts →](concepts.md)
 - :material-check-decagram: **Compatibility** — circom / snarkjs / websnark, on-chain validated.
   [Compatibility →](compatibility.md)
+- :material-expansion-card: **GPU proving (optional)** — groth16py as the front end, groth16-zorch proving on a GPU.
+  [Tutorial →](gpu-proving.md)
 
 </div>
 
@@ -32,6 +34,8 @@ Two tracks, each self-contained on a bare install:
 | **Legacy** (circom-1 / websnark) | reuse a **deployed** verifier | `compile_legacy` → `import_websnark_pk` → `prove_legacy` → `verify` | **none** (no redeploy) |
 
 Both are validated end-to-end on the Tornado `withdraw` circuit — the legacy path produces proofs the **already-deployed** `Verifier.sol` accepts on-chain (anvil `verifyProof == true`).
+
+Since 0.4.0 groth16py can also hand the proving step to another prover: it exports the proving key as a snarkjs `.zkey` and the witness as a `.wtns`, and converts the returned `proof.json` to calldata. This exists to enable [**groth16-zorch** as an optional GPU proving back end](gpu-proving.md) (BN254 only), with groth16py as the front end; the same files work with snarkjs and rapidsnark.
 
 ## Install
 

@@ -33,7 +33,8 @@ The published wheels enable `native`. `cargo test` uses the default features so 
 | `verify` | the pairing check (`prepare` + `verify_core`) — WASM-free |
 | `vk` / `solidity` / `vyper` | verifying key + `to_solidity` (BN254: snarkjs and websnark ABIs) + `to_vyper` (BN254, and BLS12-381 on EIP-2537) |
 | `setup` / `r1cs` | single-party setup, R1CS parsing, and the importers |
-| `prove` / `circom_reduction` | proving; the snarkjs `.zkey` (`CircomReduction`) path |
+| `prove` / `circom_reduction` | proving; the snarkjs/circom QAP reduction (`CircomReduction`, on snarkjs's FFT domain) used by native setup since 0.4 and by imported `.zkey`s |
+| `zkey_export` / `witness` / `interop` | `.zkey` writer (`proving_key_zkey_bytes`, `write_zkey`), `.wtns` reader/writer (`wtns_bytes`), snarkjs proof JSON ⇄ calldata |
 | `websnark` | the manual **g=7/g=5 NTT** legacy prover with FFT-domain auto-detection |
 | `legacy` / `zkey` | legacy `.json`/`.bin` and modern `.zkey` key parsers |
 | `compile` / `wasm_witness` | circom-2 compile (compiler crates) + `wasmi` witness |

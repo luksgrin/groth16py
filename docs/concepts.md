@@ -70,9 +70,11 @@ Three different $H$ layouts for the same circuit:
 
 | Reduction | Used by |
 |---|---|
-| `LibsnarkReduction` | arkworks native setup |
-| `CircomReduction` | snarkjs modern `.zkey` |
+| `LibsnarkReduction` ($H_i = \tau^i Z(\tau)/\delta$) | arkworks' default; groth16py native setup **before 0.4** |
+| `CircomReduction` ($H_i = L_{2i+1}(\tau)/\delta$ on the double domain) | snarkjs modern `.zkey`, rapidsnark, groth16-zorch; groth16py native setup **since 0.4** |
 | top-$N$ coefficients of $A\cdot B$ on the $g$-domain | websnark / snarkjs-0.1.x |
+
+The prover must use the reduction the key was generated for. That is why native keys are generated in the circom basis since 0.4 — so `export_zkey` can hand them to snarkjs-compatible provers — while keys saved by earlier versions keep proving with `LibsnarkReduction` and cannot be exported.
 
 ## Curves
 
