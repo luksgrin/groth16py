@@ -4,19 +4,28 @@
 //! witness calculator, and the `ProvingSource` (R1CS or constraint matrices) — so a key
 //! produced by `setup_circom` / `import_*` can be reloaded in a later process and used to
 //! prove without recompiling or re-importing.
+//!
+//! Format: `b"g16pk2" || curve tag (1 byte) || body`. 0.2.x files (`b"g16pk1" || body`) carry
+//! no tag and are BN254. The body is the same for every curve, generic over its scalar field.
 
 use std::io::{Cursor, Read, Write};
 
-use ark_bn254::{Bn254, Fr};
+use ark_ec::pairing::Pairing;
+use ark_ff::PrimeField;
 use ark_groth16::ProvingKey as ArkProvingKey;
 use ark_relations::r1cs::ConstraintMatrices;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 
+use crate::curve::{Curve, CurveSpec};
 use crate::error::{Error, Result};
 use crate::r1cs::{Constraint, R1cs};
-use crate::setup::{ProvingKey, ProvingSource};
+use crate::setup::{AnyPk, PkData, ProvingKey, ProvingSource};
+use crate::{dispatch, with_curve};
 
-const MAGIC: &[u8; 6] = b"g16pk1";
+/// 0.2.x format: untagged, BN254.
+const MAGIC_V1: &[u8; 6] = b"g16pk1";
+/// 0.3 format: followed by a one-byte curve tag ([`Curve::tag`]).
+const MAGIC_V2: &[u8; 6] = b"g16pk2";
 
 fn io<E: std::fmt::Display>(e: E) -> Error {
     Error::Setup(format!("proving key persist: {e}"))
@@ -30,15 +39,15 @@ fn ru64<R: Read>(r: &mut R) -> Result<usize> {
     r.read_exact(&mut b).map_err(io)?;
     Ok(u64::from_le_bytes(b) as usize)
 }
-fn wfr<W: Write>(w: &mut W, x: &Fr) -> Result<()> {
+fn wfr<F: PrimeField, W: Write>(w: &mut W, x: &F) -> Result<()> {
     x.serialize_uncompressed(w).map_err(io)
 }
-fn rfr<R: Read>(r: &mut R) -> Result<Fr> {
-    Fr::deserialize_uncompressed(r).map_err(io)
+fn rfr<F: PrimeField, R: Read>(r: &mut R) -> Result<F> {
+    F::deserialize_uncompressed(r).map_err(io)
 }
 
 /// linear combination as `(Fr, signal)` — the `ConstraintMatrices` layout.
-fn w_lc_fi<W: Write>(w: &mut W, lc: &[(Fr, usize)]) -> Result<()> {
+fn w_lc_fi<F: PrimeField, W: Write>(w: &mut W, lc: &[(F, usize)]) -> Result<()> {
     wu64(w, lc.len())?;
     for (c, i) in lc {
         wfr(w, c)?;
@@ -46,13 +55,13 @@ fn w_lc_fi<W: Write>(w: &mut W, lc: &[(Fr, usize)]) -> Result<()> {
     }
     Ok(())
 }
-fn r_lc_fi<R: Read>(r: &mut R) -> Result<Vec<(Fr, usize)>> {
+fn r_lc_fi<F: PrimeField, R: Read>(r: &mut R) -> Result<Vec<(F, usize)>> {
     let n = ru64(r)?;
     (0..n).map(|_| Ok((rfr(r)?, ru64(r)?))).collect()
 }
 
 /// linear combination as `(signal, Fr)` — the `R1cs` layout.
-fn w_lc_if<W: Write>(w: &mut W, lc: &[(usize, Fr)]) -> Result<()> {
+fn w_lc_if<F: PrimeField, W: Write>(w: &mut W, lc: &[(usize, F)]) -> Result<()> {
     wu64(w, lc.len())?;
     for (i, c) in lc {
         wu64(w, *i)?;
@@ -60,24 +69,24 @@ fn w_lc_if<W: Write>(w: &mut W, lc: &[(usize, Fr)]) -> Result<()> {
     }
     Ok(())
 }
-fn r_lc_if<R: Read>(r: &mut R) -> Result<Vec<(usize, Fr)>> {
+fn r_lc_if<F: PrimeField, R: Read>(r: &mut R) -> Result<Vec<(usize, F)>> {
     let n = ru64(r)?;
     (0..n).map(|_| Ok((ru64(r)?, rfr(r)?))).collect()
 }
 
-fn w_matrix<W: Write>(w: &mut W, rows: &[Vec<(Fr, usize)>]) -> Result<()> {
+fn w_matrix<F: PrimeField, W: Write>(w: &mut W, rows: &[Vec<(F, usize)>]) -> Result<()> {
     wu64(w, rows.len())?;
     for row in rows {
         w_lc_fi(w, row)?;
     }
     Ok(())
 }
-fn r_matrix<R: Read>(r: &mut R) -> Result<Vec<Vec<(Fr, usize)>>> {
+fn r_matrix<F: PrimeField, R: Read>(r: &mut R) -> Result<Vec<Vec<(F, usize)>>> {
     let n = ru64(r)?;
     (0..n).map(|_| r_lc_fi(r)).collect()
 }
 
-fn w_matrices<W: Write>(w: &mut W, m: &ConstraintMatrices<Fr>) -> Result<()> {
+fn w_matrices<F: PrimeField, W: Write>(w: &mut W, m: &ConstraintMatrices<F>) -> Result<()> {
     wu64(w, m.num_instance_variables)?;
     wu64(w, m.num_witness_variables)?;
     wu64(w, m.num_constraints)?;
@@ -85,7 +94,7 @@ fn w_matrices<W: Write>(w: &mut W, m: &ConstraintMatrices<Fr>) -> Result<()> {
     w_matrix(w, &m.b)?;
     w_matrix(w, &m.c)
 }
-fn r_matrices<R: Read>(r: &mut R) -> Result<ConstraintMatrices<Fr>> {
+fn r_matrices<F: PrimeField, R: Read>(r: &mut R) -> Result<ConstraintMatrices<F>> {
     let num_instance_variables = ru64(r)?;
     let num_witness_variables = ru64(r)?;
     let num_constraints = ru64(r)?;
@@ -105,7 +114,7 @@ fn r_matrices<R: Read>(r: &mut R) -> Result<ConstraintMatrices<Fr>> {
     })
 }
 
-fn w_r1cs<W: Write>(w: &mut W, r1cs: &R1cs) -> Result<()> {
+fn w_r1cs<F: PrimeField, W: Write>(w: &mut W, r1cs: &R1cs<F>) -> Result<()> {
     wu64(w, r1cs.num_wires)?;
     wu64(w, r1cs.num_public)?;
     wu64(w, r1cs.constraints.len())?;
@@ -116,7 +125,7 @@ fn w_r1cs<W: Write>(w: &mut W, r1cs: &R1cs) -> Result<()> {
     }
     Ok(())
 }
-fn r_r1cs<R: Read>(r: &mut R) -> Result<R1cs> {
+fn r_r1cs<F: PrimeField, R: Read>(r: &mut R) -> Result<R1cs<F>> {
     let num_wires = ru64(r)?;
     let num_public = ru64(r)?;
     let n = ru64(r)?;
@@ -139,12 +148,19 @@ fn r_r1cs<R: Read>(r: &mut R) -> Result<R1cs> {
 /// Serialize a proving key to `path`.
 pub fn save_pk(pk: &ProvingKey, path: &str) -> Result<()> {
     let mut buf = Vec::new();
-    buf.write_all(MAGIC).map_err(io)?;
-    pk.pk.serialize_uncompressed(&mut buf).map_err(io)?;
+    buf.write_all(MAGIC_V2).map_err(io)?;
+    buf.push(pk.curve().tag());
+    dispatch!(&pk.inner, AnyPk, data, _E => write_body(&mut buf, data))?;
+    std::fs::write(path, buf).map_err(|e| io(format!("write {path}: {e}")))?;
+    Ok(())
+}
+
+fn write_body<E: Pairing>(buf: &mut Vec<u8>, pk: &PkData<E>) -> Result<()> {
+    pk.pk.serialize_uncompressed(&mut *buf).map_err(io)?;
     match &pk.wasm {
         Some(w) => {
             buf.push(1);
-            wu64(&mut buf, w.len())?;
+            wu64(buf, w.len())?;
             buf.extend_from_slice(w);
         }
         None => buf.push(0),
@@ -152,37 +168,46 @@ pub fn save_pk(pk: &ProvingKey, path: &str) -> Result<()> {
     match &pk.source {
         ProvingSource::Native(r1cs) => {
             buf.push(0);
-            w_r1cs(&mut buf, r1cs)?;
+            w_r1cs(buf, r1cs)?;
         }
         ProvingSource::Ceremony(m) => {
             buf.push(1);
-            w_matrices(&mut buf, m)?;
+            w_matrices(buf, m)?;
         }
         ProvingSource::Legacy(m) => {
             buf.push(2);
-            w_matrices(&mut buf, m)?;
+            w_matrices(buf, m)?;
         }
     }
-    std::fs::write(path, buf).map_err(|e| io(format!("write {path}: {e}")))?;
     Ok(())
 }
 
-/// Load a proving key previously written by [`save_pk`].
+/// Load a proving key previously written by [`save_pk`] (or by groth16py 0.2.x, as BN254).
 pub fn load_pk(path: &str) -> Result<ProvingKey> {
     let data = std::fs::read(path).map_err(|e| io(format!("read {path}: {e}")))?;
     let mut cur = Cursor::new(&data[..]);
 
     let mut magic = [0u8; 6];
     cur.read_exact(&mut magic).map_err(io)?;
-    if &magic != MAGIC {
+    let curve = if &magic == MAGIC_V1 {
+        Curve::Bn254
+    } else if &magic == MAGIC_V2 {
+        let mut tag = [0u8; 1];
+        cur.read_exact(&mut tag).map_err(io)?;
+        Curve::from_tag(tag[0])?
+    } else {
         return Err(Error::Setup("not a groth16py proving key file".into()));
-    }
-    let pk = ArkProvingKey::<Bn254>::deserialize_uncompressed(&mut cur).map_err(io)?;
+    };
+    with_curve!(curve, E => read_body::<E>(&mut cur))
+}
+
+fn read_body<E: CurveSpec>(cur: &mut Cursor<&[u8]>) -> Result<ProvingKey> {
+    let pk = ArkProvingKey::<E>::deserialize_uncompressed(&mut *cur).map_err(io)?;
 
     let mut tag = [0u8; 1];
     cur.read_exact(&mut tag).map_err(io)?;
     let wasm = if tag[0] == 1 {
-        let n = ru64(&mut cur)?;
+        let n = ru64(cur)?;
         let mut w = vec![0u8; n];
         cur.read_exact(&mut w).map_err(io)?;
         Some(w)
@@ -192,11 +217,11 @@ pub fn load_pk(path: &str) -> Result<ProvingKey> {
 
     cur.read_exact(&mut tag).map_err(io)?;
     let source = match tag[0] {
-        0 => ProvingSource::Native(r_r1cs(&mut cur)?),
-        1 => ProvingSource::Ceremony(Box::new(r_matrices(&mut cur)?)),
-        2 => ProvingSource::Legacy(Box::new(r_matrices(&mut cur)?)),
+        0 => ProvingSource::Native(r_r1cs(cur)?),
+        1 => ProvingSource::Ceremony(Box::new(r_matrices(cur)?)),
+        2 => ProvingSource::Legacy(Box::new(r_matrices(cur)?)),
         other => return Err(Error::Setup(format!("unknown proving-key source tag {other}"))),
     };
 
-    Ok(ProvingKey { pk, wasm, source })
+    Ok(ProvingKey::new::<E>(pk, wasm, source))
 }

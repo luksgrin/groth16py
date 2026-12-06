@@ -8,7 +8,9 @@
 //!                        (the swap `scripts/prove.js` / `proof.py` rely on).
 //!   (c) arkworks       — `Fq2::new(c0, c1)`, i.e. `(c0, c1)` — matches snarkjs JSON.
 //!
-//! This module is the **sole source of truth** for these conversions. (The spec's §6 named
+//! This module is the **sole source of truth** for the BN254 conversions (BLS12-381's EIP-2537
+//! encoding lives in [`crate::bls12_381`]); the scalar-field helpers
+//! ([`scalar_from_biguint`], [`scalar_from_dec_str`]) are generic over the curve. (The spec's §6 named
 //! `ark-circom`'s `ethereum` helpers as a shortcut, but that crate is dropped for the
 //! pure-Rust / no-wasmer requirement, so we own the conversions outright — validated by the
 //! §11.1 round-trip tests.)
@@ -31,35 +33,39 @@ pub const SNARK_SCALAR_FIELD_DEC: &str =
 pub const PRIME_Q_DEC: &str =
     "21888242871839275222246405745257275088696311157297823662689037894645226208583";
 
-fn modulus_r() -> BigUint {
-    BigUint::from_str(SNARK_SCALAR_FIELD_DEC).expect("valid r")
-}
-
 fn modulus_q() -> BigUint {
     BigUint::from_str(PRIME_Q_DEC).expect("valid q")
 }
 
-/// Parse a snarkjs decimal-string field element into `Fr`, rejecting `>= r` (§6 field bound).
+/// Parse a snarkjs decimal-string field element into BN254 `Fr`, rejecting `>= r` (§6 field
+/// bound).
 pub fn fr_from_dec_str(s: &str) -> Result<Fr> {
-    let n = BigUint::from_str(s.trim())
-        .map_err(|_| Error::Encoding(format!("not a decimal field element: {s:?}")))?;
-    if n >= modulus_r() {
-        return Err(Error::Encoding(format!(
-            "public input {s} >= SNARK_SCALAR_FIELD (field bound, §6)"
-        )));
-    }
-    Ok(Fr::from(n))
+    scalar_from_dec_str::<Fr>(s)
 }
 
-/// Convert a `BigUint` (e.g. a Python int public input) into `Fr`, rejecting `>= r`
+/// Convert a `BigUint` (e.g. a Python int public input) into BN254 `Fr`, rejecting `>= r`
 /// (§6 field bound).
 pub fn fr_from_biguint(n: BigUint) -> Result<Fr> {
-    if n >= modulus_r() {
+    scalar_from_biguint::<Fr>(n)
+}
+
+/// Parse a decimal-string scalar of any curve's scalar field `F`, rejecting `>= r` (§6).
+pub fn scalar_from_dec_str<F: PrimeField>(s: &str) -> Result<F> {
+    let n = BigUint::from_str(s.trim())
+        .map_err(|_| Error::Encoding(format!("not a decimal field element: {s:?}")))?;
+    scalar_from_biguint(n)
+}
+
+/// Convert a `BigUint` into the scalar field `F`, rejecting `>= r` (§6 field bound) — never
+/// reducing silently, mirroring the on-chain `input[i] < SNARK_SCALAR_FIELD` check.
+pub fn scalar_from_biguint<F: PrimeField>(n: BigUint) -> Result<F> {
+    let r: BigUint = F::MODULUS.into();
+    if n >= r {
         return Err(Error::Encoding(format!(
             "public input {n} >= SNARK_SCALAR_FIELD (field bound, §6)"
         )));
     }
-    Ok(Fr::from(n))
+    Ok(F::from(n))
 }
 
 /// Parse a snarkjs decimal-string base-field element into `Fq`, rejecting `>= q`.

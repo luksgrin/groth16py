@@ -8,7 +8,7 @@
 //! arkworks 0.5 `R1CSToQAP` trait (`ConstraintMatrices` instead of the git-HEAD `&[Matrix]`,
 //! and sequential iterators instead of rayon).
 
-use ark_bn254::{Bn254, Fr};
+use ark_ec::pairing::Pairing;
 use ark_ff::PrimeField;
 use ark_groth16::r1cs_to_qap::{evaluate_constraint, LibsnarkReduction, R1CSToQAP};
 use ark_groth16::{Groth16, ProvingKey, Proof};
@@ -20,15 +20,15 @@ use crate::error::Error;
 
 /// Prove against an imported ceremony CRS + matrices using snarkjs's reduction (§8). The
 /// `witness` is the full assignment (index 0 == `1`), in the circuit's wire order.
-pub fn prove_ceremony(
-    pk: &ProvingKey<Bn254>,
-    matrices: &ConstraintMatrices<Fr>,
-    witness: &[Fr],
-) -> std::result::Result<Proof<Bn254>, Error> {
+pub fn prove_ceremony<E: Pairing>(
+    pk: &ProvingKey<E>,
+    matrices: &ConstraintMatrices<E::ScalarField>,
+    witness: &[E::ScalarField],
+) -> std::result::Result<Proof<E>, Error> {
     let mut rng = rand::thread_rng();
-    let r = Fr::rand(&mut rng);
-    let s = Fr::rand(&mut rng);
-    Groth16::<Bn254, CircomReduction>::create_proof_with_reduction_and_matrices(
+    let r = E::ScalarField::rand(&mut rng);
+    let s = E::ScalarField::rand(&mut rng);
+    Groth16::<E, CircomReduction>::create_proof_with_reduction_and_matrices(
         pk,
         r,
         s,

@@ -1,7 +1,8 @@
 //! Error types and their Python exception mapping (§10).
 //!
 //! Rust `Result<_, Error>` maps to `groth16py.{EncodingError, VerificationError,
-//! SetupError, WitnessError}`.
+//! SetupError, WitnessError}`; curve-selection errors (unknown curve id, curve mismatch,
+//! BN254-only path asked for another curve) map to the builtin `ValueError`.
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -23,6 +24,9 @@ pub enum Error {
     Setup(String),
     #[error("witness error: {0}")]
     Witness(String),
+    /// Unknown curve id, or a key/file/operation on the wrong curve. Maps to `ValueError`.
+    #[error("{0}")]
+    Curve(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -34,6 +38,7 @@ impl From<Error> for PyErr {
             Error::Verification(m) => VerificationError::new_err(m),
             Error::Setup(m) => SetupError::new_err(m),
             Error::Witness(m) => WitnessError::new_err(m),
+            Error::Curve(m) => pyo3::exceptions::PyValueError::new_err(m),
         }
     }
 }

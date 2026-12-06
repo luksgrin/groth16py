@@ -42,10 +42,12 @@ native = [
 # `num-bigint` bridges Python ints <-> num_bigint::BigUint for public inputs (§10).
 pyo3 = { version = "0.22", features = ["abi3-py39", "num-bigint"] }
 
-# --- BN254 curve, fields, pairing ---
+# --- Curves, fields, pairing ---
 # arkworks 0.5 across the tree (ark-groth16 / ark-poly / the circom compiler crates all pin 0.5),
-# so there is a single ark-bn254 rather than duplicating 0.4 + 0.5.
+# so there is a single ark-bn254 rather than duplicating 0.4 + 0.5. BLS12-381 is the recommended
+# curve; BN254 is kept for compatibility with existing deployments (see `src/curve.rs`).
 ark-bn254 = "0.5"
+ark-bls12-381 = "0.5"
 ark-ec = "0.5"
 ark-ff = "0.5"
 ark-serialize = "0.5"

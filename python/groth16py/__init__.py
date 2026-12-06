@@ -1,11 +1,15 @@
-"""groth16py — arkworks-backed BN254 Groth16 for Python (no Node.js).
+"""groth16py — arkworks-backed Groth16 for Python (no Node.js), over BLS12-381 and BN254.
 
-Full lifecycle: setup, witness generation, prove, verify, and Solidity verifier
-export. The heavy crypto lives in the compiled Rust extension (`_groth16py`); this
-module just re-exports it. See the package README / spec for details.
+Full lifecycle: setup, witness generation, prove, verify, and Solidity/Vyper verifier
+export. The curve is a parameter (`curve="bn254"` default, or `curve="bls12-381"`) of every
+function that creates keys; keys remember their curve (`.curve`) and everything else
+dispatches on it. BLS12-381 is recommended for new deployments; BN254 is kept for
+compatibility with existing ones. The heavy crypto lives in the compiled Rust extension
+(`_groth16py`); this module just re-exports it. See the package README for details.
 """
 
 from ._groth16py import (  # noqa: F401
+    SUPPORTED_CURVES,
     EncodingError,
     ProvingKey,
     SetupError,
@@ -15,6 +19,7 @@ from ._groth16py import (  # noqa: F401
     WitnessError,
     __version__,
     prove_wtns,
+    scalar_field,
     setup,
 )
 
@@ -24,6 +29,8 @@ __all__ = [
     "ProvingKey",
     "setup",
     "prove_wtns",
+    "scalar_field",
+    "SUPPORTED_CURVES",
     "circomlib_path",
     "circuit_path",
     "EncodingError",
@@ -42,7 +49,11 @@ def circomlib_path(version: int = 1) -> str:
     """Filesystem path to the vendored circomlib `circuits/` for a circom generation, to pass as
     a `link_libraries` include dir. `version=1` is the legacy circom-1 circomlib (for
     `compile_legacy`); `version=2` is circom-2 circomlib (for `setup_circom`). Both are vendored
-    in the wheel, so no npm/Node is needed."""
+    in the wheel, so no npm/Node is needed.
+
+    NOTE: circomlib's hash/curve gadgets (MiMC, Poseidon, Pedersen, BabyJubJub, EdDSA, and the
+    `compconstant`/`aliascheck`/`sign` range checks) hard-code BN254 constants. They compile
+    under `curve="bls12-381"` but are NOT sound/meaningful there; use them with BN254 only."""
     if version == 1:
         return _os.path.join(_VENDOR, "circomlib1", "circuits")
     if version == 2:

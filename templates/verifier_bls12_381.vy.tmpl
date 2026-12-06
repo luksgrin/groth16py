@@ -1,0 +1,66 @@
+# pragma version {{PRAGMA}}
+# @license MIT
+#
+# {{CONTRACT_NAME}} — BLS12-381 Groth16 verifier on the EIP-2537 precompiles:
+#     verifyProof(proof: Bytes[512], input: uint256[N]) -> bool
+#
+# Emitted by groth16py (`src/vyper.rs`) — a template substitution, GENERAL over any BLS12-381
+# Groth16 VK. Targets Vyper 0.4.x and an EVM with the Prague (Pectra) precompiles.
+#
+# Proof layout (512 bytes): A (G1, 128) || B (G2, 256) || C (G1, 128), EIP-2537 encoding: each
+# Fp is 64 bytes big-endian (top 16 bytes zero); an Fp2 c0 + c1*u is c0 || c1; a point is
+# x || y; the point at infinity is all zeros.
+#
+# Check: e(A, B) * e(alpha, -beta) * e(vk_x, -gamma) * e(C, -delta) == 1, with
+# vk_x = IC[0] + sum(input[i] * IC[i + 1]) computed by one G1MSM call. The VK's G2 points are
+# negated off-chain (in the constants below), so no Fp arithmetic happens on-chain.
+#
+# Failure semantics:
+#   - malformed input REVERTS: proof length != 512, a public input >= r, or a proof point that
+#     is badly encoded / off-curve / outside the prime-order subgroup (the MSM and pairing
+#     precompiles fail, which burns the gas forwarded to them and reverts this call);
+#   - a well-formed proof that does not satisfy the pairing equation RETURNS False.
+
+SNARK_SCALAR_FIELD: constant(uint256) = 52435875175126190479447740508185965837690552500527637822603658699938581184513
+
+N_PUBLIC: constant(uint256) = {{N_PUBLIC}}
+
+# EIP-2537 precompile addresses.
+BLS12_G1MSM: constant(address) = 0x000000000000000000000000000000000000000C
+BLS12_PAIRING_CHECK: constant(address) = 0x000000000000000000000000000000000000000F
+
+{{VK_CONSTANTS}}
+
+@external
+@view
+def verifyProof(proof: Bytes[512], input: uint256[N_PUBLIC]) -> bool:
+    assert len(proof) == 512, "verifier-bad-proof-length"
+    for i: uint256 in range(N_PUBLIC):
+        assert input[i] < SNARK_SCALAR_FIELD, "verifier-gte-snark-scalar-field"
+
+    # vk_x = 1 * IC[0] + sum(input[i] * IC[i + 1]) — one G1MSM (k = N_PUBLIC + 1 pairs of
+    # G1 point || 32-byte big-endian scalar).
+    msm_input: Bytes[{{MSM_BYTES}}] = {{MSM_INPUT}}
+    vk_x: Bytes[128] = raw_call(
+        BLS12_G1MSM,
+        msm_input,
+        max_outsize=128,
+        is_static_call=True,
+    )
+
+    # Pairs (G1 || G2): (A, B), (alpha, -beta), (vk_x, -gamma), (C, -delta).
+    pairing_input: Bytes[1536] = concat(
+        slice(proof, 0, 384),
+        ALPHA_NEG_BETA,
+        vk_x,
+        NEG_GAMMA,
+        slice(proof, 384, 128),
+        NEG_DELTA,
+    )
+    result: Bytes[32] = raw_call(
+        BLS12_PAIRING_CHECK,
+        pairing_input,
+        max_outsize=32,
+        is_static_call=True,
+    )
+    return extract32(result, 0, output_type=uint256) == 1

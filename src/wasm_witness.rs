@@ -7,6 +7,7 @@
 //! (emitted by [`crate::compile`]) does the computation.
 
 use ark_bn254::Fr;
+use ark_ff::PrimeField;
 use num_bigint::BigUint;
 use wasmi::{Engine, Instance, Linker, Module, Store, TypedFunc};
 
@@ -30,6 +31,7 @@ struct Wtns {
     store: Store<()>,
     init: TypedFunc<i32, ()>,
     get_field_len: TypedFunc<(), i32>,
+    get_raw_prime: Option<TypedFunc<(), ()>>,
     get_input_size: TypedFunc<(), i32>,
     get_input_signal_size: TypedFunc<(i32, i32), i32>,
     set_input: TypedFunc<(i32, i32, i32), ()>,
@@ -81,6 +83,7 @@ impl Wtns {
         Ok(Wtns {
             init: export!(instance, store, "init"),
             get_field_len: export!(instance, store, "getFieldNumLen32"),
+            get_raw_prime: instance.get_typed_func(&store, "getRawPrime").ok(),
             get_input_size: export!(instance, store, "getInputSize"),
             get_input_signal_size: export!(instance, store, "getInputSignalSize"),
             set_input: export!(instance, store, "setInputSignal"),
@@ -103,14 +106,41 @@ impl Wtns {
     }
 }
 
-/// Compute the witness by running the circom `.wasm` under wasmi (§9.1).
+/// Compute a BN254 witness by running the circom `.wasm` under wasmi (§9.1). See
+/// [`generate_as`] for other curves.
 pub fn generate(wasm: &[u8], inputs: &Inputs) -> Result<Vec<Fr>> {
+    generate_as(wasm, inputs)
+}
+
+/// Compute the witness over the scalar field `F` by running the circom `.wasm` under wasmi.
+///
+/// The `.wasm`'s own prime (`getRawPrime`) must equal `F`'s modulus: a calculator compiled for
+/// another curve is rejected rather than silently reduced.
+pub fn generate_as<F: PrimeField>(wasm: &[u8], inputs: &Inputs) -> Result<Vec<F>> {
     let mut w = Wtns::instantiate(wasm)?;
 
     let init = w.init;
     w.call(&init, 0, "init")?;
     let get_field_len = w.get_field_len;
     let n32 = w.call(&get_field_len, (), "getFieldNumLen32")? as usize;
+
+    if let Some(get_raw_prime) = w.get_raw_prime {
+        w.call(&get_raw_prime, (), "getRawPrime")?;
+        let read_shared = w.read_shared;
+        let mut words = vec![0u32; n32];
+        for (j, slot) in words.iter_mut().enumerate() {
+            *slot = w.call(&read_shared, j as i32, "readSharedRWMemory")? as u32;
+        }
+        let prime = biguint_from_le_words(&words);
+        let want: BigUint = F::MODULUS.into();
+        if prime != want {
+            return Err(Error::Curve(format!(
+                "witness calculator was compiled for {} but the proving key's field is {}",
+                crate::r1cs::describe_prime(&prime),
+                crate::r1cs::describe_prime(&want)
+            )));
+        }
+    }
 
     // Load inputs: for each value, write its n32 little-endian words to shared memory, then
     // announce it with setInputSignal(hMSB, hLSB, position). Track the total set so we can
@@ -164,7 +194,7 @@ pub fn generate(wasm: &[u8], inputs: &Inputs) -> Result<Vec<Fr>> {
         for (j, slot) in words.iter_mut().enumerate() {
             *slot = w.call(&read_shared, j as i32, "readSharedRWMemory")? as u32;
         }
-        witness.push(fr_from_le_words(&words));
+        witness.push(F::from(biguint_from_le_words(&words)));
     }
     Ok(witness)
 }
@@ -184,11 +214,11 @@ fn to_le_words(v: &BigUint, n32: usize) -> Vec<u32> {
     words
 }
 
-/// Reassemble a field element from its little-endian 32-bit words.
-fn fr_from_le_words(words: &[u32]) -> Fr {
+/// Reassemble an integer from its little-endian 32-bit words.
+fn biguint_from_le_words(words: &[u32]) -> BigUint {
     let mut bytes = Vec::with_capacity(words.len() * 4);
     for w in words {
         bytes.extend_from_slice(&w.to_le_bytes());
     }
-    Fr::from(BigUint::from_bytes_le(&bytes))
+    BigUint::from_bytes_le(&bytes)
 }

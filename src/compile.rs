@@ -19,8 +19,9 @@ use type_analysis::check_types::check_types;
 
 use crate::error::{Error, Result};
 
+use crate::curve::Curve;
+
 const CIRCOM_VERSION: &str = "2.2.3";
-const PRIME_NAME: &str = "bn128"; // BN254 scalar field (§3: BN254 only in v1)
 
 /// Compiled circuit artifacts.
 pub struct Compiled {
@@ -28,11 +29,24 @@ pub struct Compiled {
     pub wasm: Vec<u8>,
 }
 
-/// Compile a `.circom` file into its `.r1cs` + `.wasm` bytes, in-process (§9.1).
+/// Compile a `.circom` file into its `.r1cs` + `.wasm` bytes over BN254's scalar field,
+/// in-process (§9.1). See [`compile_for`] for other curves.
 ///
 /// `link_libraries` are `-l` include directories (e.g. a circomlib checkout).
 pub fn compile(circom_path: &str, link_libraries: Vec<PathBuf>) -> Result<Compiled> {
-    let field = UsefulConstants::new(&PRIME_NAME.to_string()).get_p().clone();
+    compile_for(circom_path, link_libraries, Curve::Bn254)
+}
+
+/// Compile a `.circom` file over `curve`'s scalar field — the in-process equivalent of
+/// `circom --prime <bn128|bls12381> --r1cs --wasm`. Both artifacts (the `.r1cs` header prime
+/// and the `.wasm` calculator's arithmetic) are over that field.
+///
+/// Note: circuits whose constants are tied to BN254 (e.g. circomlib's MiMC, Poseidon, Pedersen,
+/// BabyJubJub, `compconstant`/`aliascheck`) still *compile* for another prime but do not mean
+/// the same thing there; see the README.
+pub fn compile_for(circom_path: &str, link_libraries: Vec<PathBuf>, curve: Curve) -> Result<Compiled> {
+    let prime_name = curve.circom_prime();
+    let field = UsefulConstants::new(&prime_name.to_string()).get_p().clone();
 
     // 1. Parse.
     let (mut program_archive, _warnings) = parser::run_parser(
@@ -62,7 +76,7 @@ pub fn compile(circom_path: &str, link_libraries: Vec<PathBuf>) -> Result<Compil
         flag_verbose: false,
         flag_old_heuristics: false,
         inspect_constraints: false,
-        prime: PRIME_NAME.to_string(),
+        prime: prime_name.to_string(),
     };
     let (constraint_writer, vcp) = build_circuit(program_archive, build_config)
         .map_err(|_| Error::Witness("circom build_circuit failed".into()))?;
