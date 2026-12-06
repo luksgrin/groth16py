@@ -1,8 +1,20 @@
 # groth16py
 
-A **general**, [arkworks](https://arkworks.rs)-backed Python library for the **BN254
-Groth16** lifecycle — setup, witness generation, prove, verify, and Solidity verifier
-export in **pure Rust**.
+A **general**, [arkworks](https://arkworks.rs)-backed Python library for the **Groth16**
+lifecycle — setup, witness generation, prove, verify, and Solidity/Vyper verifier export in
+**pure Rust** — over **BLS12-381** (recommended) and **BN254** (default, for compatibility with
+existing deployments). The curve is a parameter: `curve="bls12-381"` or `curve="bn254"`.
+
+> **Security note.** On 2026-12-06 the Ethereum Foundation
+> [advised](https://blog.ethereum.org/2026/12/06/bn254-security-warning) that BN254 "should now
+> be treated as insecure, including against classical, non-quantum attackers". The advisory
+> publishes neither the attack nor a revised security level. groth16py 0.3 therefore adds
+> **BLS12-381**, which has a larger security margin and is verifiable on Ethereum through the
+> EIP-2537 precompiles live since Pectra. **Use BLS12-381 for anything new**, but read it as
+> "not BN254" rather than "proven safe": it is also a pairing-friendly curve, and the curve is a
+> parameter precisely so it can be swapped again. BN254 remains the default only so existing
+> code, keys and deployed verifiers keep working unchanged. See [Curves](#curves) and
+> [Security](#security).
 
 Not tied to any one circuit: the number of public inputs, the VK, and the circuit inputs
 are all general. It spans **both** Groth16 generations — the modern circom-2 / snarkjs-ceremony
@@ -25,7 +37,8 @@ exists (see [the toolchain landscape](#the-toolchain-landscape)).
 | **Prove (modern)** | fully in-process from `.circom` — circom-2 compiler + `wasmi`, no wasmer/protoc/Node |
 | **Prove (legacy)** | import a websnark `.bin` or snarkjs-0.1.x `.json` key and produce proofs a **deployed** verifier accepts; circom-1 witness runs in a pure-Rust JS engine — no Node |
 | **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
-| **Verifier export** | **Solidity** *and* **Vyper (0.4.x)**, general over any BN254 VK; canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants byte-for-byte; both anvil-verified against the same proof |
+| **Curves** | **BLS12-381** and **BN254**, selected per key (`curve=`); keys remember their curve and every operation dispatches on it |
+| **Verifier export** | BN254: **Solidity** *and* **Vyper (0.4.x)**, canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants byte-for-byte. BLS12-381: **Vyper (0.4.x)** on the **EIP-2537** precompiles. All checked on-chain against library proofs |
 | **Pure Rust** | no wasmer, no protoc, no clang; `abi3` wheels install with no toolchain |
 
 
@@ -56,21 +69,26 @@ template Mul() {
 component main = Mul();
 """)
 
-# 2. Setup — compiles the circuit in-process (single-party; UNSAFE for mainnet funds).
-pk, vk = groth16py.setup_circom("mul.circom")
+# 2. Setup — compiles the circuit in-process over BLS12-381's scalar field
+#    (single-party; UNSAFE for mainnet funds).
+pk, vk = groth16py.setup_circom("mul.circom", curve="bls12-381")
+assert pk.curve == vk.curve == "bls12-381"
 
 # 3. Prove a=3, b=4 — the witness is computed in-process by running the circuit.
-proof = groth16py.prove(pk, {"a": 3, "b": 4})       # -> Ethereum `bytes` proof
+proof = groth16py.prove(pk, {"a": 3, "b": 4})       # -> 512-byte Ethereum `bytes` proof
 
 # 4. Verify against the public output c = 12.
 verifier = groth16py.Verifier(vk)
 assert verifier.verify(proof, [12]) is True
 assert verifier.verify(proof, [13]) is False
 
-# 5. Emit a Solidity verifier for on-chain verification.
-with open("Verifier.sol", "w") as f:
-    f.write(vk.to_solidity())
+# 5. Emit a Vyper verifier (EIP-2537 precompiles) for on-chain verification.
+with open("Verifier.vy", "w") as f:
+    f.write(vk.to_vyper())
 ```
+
+Omit `curve=` (or pass `curve="bn254"`) for the 0.2.x behaviour: a BN254 key, a 256-byte proof,
+and `vk.to_solidity()` / `vk.to_vyper()` on the alt_bn128 precompiles.
 
 Other entry points for the common flows:
 
@@ -192,6 +210,44 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
 `prove_wtns(pk, "withdraw.wtns")` instead of `prove_legacy`.
 
 
+## Curves
+
+| | `"bls12-381"` (recommended) | `"bn254"` (default, compatibility) |
+|---|---|---|
+| Status | larger security margin; see [Security](#security) | treat as insecure (Ethereum Foundation advisory, 2026-12-06) |
+| circom prime | `bls12381` | `bn128` |
+| Scalar field `r` | `groth16py.scalar_field("bls12-381")` (255-bit) | `groth16py.scalar_field("bn254")` (254-bit) |
+| Proof bytes | 512: `A (G1, 128) ‖ B (G2, 256) ‖ C (G1, 128)`, EIP-2537 encoding | 256: `uint256[8]`, EIP-197 word order |
+| EVM precompiles | EIP-2537 (`0x0b`–`0x11`, Prague/Pectra) | EIP-196/197 (`0x06`–`0x08`) |
+| Verifier export | Vyper | Solidity, Vyper |
+| Legacy paths (circom-1, websnark, snarkjs-0.1.x, `.zkey`) | — | yes |
+
+**Selecting the curve.** `setup(r1cs_path, curve="bn254")` and
+`setup_circom(circom_path, link_libraries=[], curve="bn254")` take the curve; the `.r1cs` /
+`.wtns` / `.wasm` headers carry the circuit's prime and a mismatch raises `ValueError` rather
+than silently reducing into the wrong field. `ProvingKey`, `VerifyingKey` and `Verifier` expose
+`.curve`, and `prove`, `prove_wtns`, `Verifier.verify`, `to_vyper`, `save`/`load` and `to_json`
+dispatch on it. Unknown curve ids raise `ValueError`; `groth16py.SUPPORTED_CURVES` lists the
+valid ones. snarkjs VK JSON with `"curve": "bls12381"` imports as BLS12-381. The legacy
+(circom-1 / websnark / snarkjs-0.1.x) and `.zkey` paths are BN254-only and raise `ValueError` if
+asked for another curve.
+
+**BLS12-381 proof encoding** (EIP-2537): every `Fp` coordinate is 64 bytes big-endian whose top
+16 bytes are zero; an `Fp2` element `c0 + c1·u` is `c0 ‖ c1` (no swap, unlike BN254's EIP-197
+`(c1, c0)`); a point is `x ‖ y`; the point at infinity is all zeros. Public inputs are plain
+integers `< r` (passed to the contract as `uint256[N]`).
+
+**circomlib is BN254-only.** The vendored circomlib's hash and curve gadgets are specific to the
+BN254 scalar field: MiMC and Poseidon use round constants / parameters generated for it, Pedersen
+and EdDSA work on BabyJubJub (a curve defined over BN254's `r`), and `compconstant` / `aliascheck`
+/ `sign` / `Num2Bits_strict` assume 254-bit field elements. They still *compile* under
+`curve="bls12-381"`, but they are then neither the same functions nor sound (BLS12-381's `r` is
+255 bits). Circuits that only use generic field arithmetic (like `mul.circom`) work on either
+curve; a BLS12-381 port of circomlib is out of scope for this release.
+
+**Key files.** `save` writes a curve tag; files written by 0.2.x carry none and load as BN254.
+
+
 ## Build tiers
 
 - **Wheels / `maturin`** bundle the `native` feature (circom-2 compiler + `wasmi` + `boa`) and
@@ -207,8 +263,29 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
 ## Verifier export — Solidity & Vyper
 
 The emitters are **template substitutions**, not reimplementations, and are general over any
-BN254 Groth16 VK (nPublic, IC length, and constants are all parameterized). Two languages, two
-ABI styles each:
+Groth16 VK (nPublic, IC length, and constants are all parameterized).
+
+### BLS12-381 (EIP-2537) — Vyper
+
+```python
+pk, vk = groth16py.setup_circom("circuit.circom", curve="bls12-381")
+open("Verifier.vy", "w").write(vk.to_vyper())          # Vyper 0.4.x, pragma ~=0.4.0
+# on-chain:  verifyProof(proof: Bytes[512], input: uint256[N]) -> bool
+proof = groth16py.prove(pk, inputs)                      # 512 bytes, pass as-is
+```
+
+The contract computes `vk_x = IC[0] + Σ input[i]·IC[i+1]` with one **G1MSM** (`0x0c`) call and
+checks `e(A, B)·e(α, −β)·e(vk_x, −γ)·e(C, −δ) = 1` with one **PAIRING_CHECK** (`0x0f`) call. The VK's
+G2 points are negated when the contract is emitted, so no 381-bit field arithmetic happens
+on-chain. Failure semantics: malformed input **reverts** — proof length ≠ 512, a public input
+`≥ r`, or a point that is badly encoded / off-curve / outside the prime-order subgroup (the
+precompile fails, burning the gas forwarded to it); a well-formed proof that does not verify
+**returns `False`**. About 194k gas for one public input (pairing: 37,700 + 4 × 32,600).
+`to_solidity()` raises `ValueError` ("not implemented for bls12-381") on a BLS12-381 key.
+
+### BN254 — Solidity & Vyper
+
+Two languages, two ABI styles each:
 
 ```python
 vk.to_solidity(style="snarkjs")   # or "bytes"        → Solidity (default pragma ^0.8.29)
@@ -262,6 +339,24 @@ Smaller polish:
 
 
 ## Security
+
+**Curve choice.** On 2026-12-06 the Ethereum Foundation
+[advised](https://blog.ethereum.org/2026/12/06/bn254-security-warning) that BN254 be treated as
+insecure, including against classical attackers. The advisory gives no attack details and no
+revised security level, so how weak BN254 now is, and whether other pairing-friendly curves are
+affected, is not public. What was known before it: tower-NFS (exTNFS) attacks on the pairing
+target group had already lowered BN254's estimate from the ~128 bits it was designed for to
+roughly 100 bits, while published estimates for BLS12-381's target group are roughly 117 to 126
+bits, with ~2^127 for its G1/G2 groups.
+
+BLS12-381 was added for that reason and is the curve to use for new circuits, keys and verifiers;
+Ethereum verifies it with the EIP-2537 precompiles. This is a larger margin, not a guarantee:
+BLS12-381 rests on the same kind of assumptions as BN254, and a system that must survive an
+unpublished attack on elliptic-curve or pairing discrete logs needs a hash-based proof system
+rather than a different curve. The curve is a parameter so that it can be replaced again. BN254
+stays in groth16py — and stays the default — **only** for compatibility with existing deployments
+(e.g. already-deployed Tornado-style verifiers and their legacy keys); do not start new
+deployments on it.
 
 Native setup is **single-party, not a ceremony** — never use its output for mainnet value;
 import ceremony VKs (or a legacy deployed key) for production. On-curve + correct-subgroup checks

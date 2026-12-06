@@ -1,23 +1,34 @@
 //! Proving via `ark-groth16` (§9, §10).
 
-use ark_bn254::{Bn254, Fr};
+use ark_ec::pairing::Pairing;
 use ark_groth16::Groth16;
+use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::encoding::proof_to_eth_bytes;
+use crate::curve::{CurveScalar, CurveSpec};
 use crate::error::{Error, Result};
 use crate::r1cs::R1csCircuit;
-use crate::setup::ProvingKey;
+use crate::setup::{AnyPk, PkData, ProvingKey, ProvingSource};
+use crate::dispatch;
 
 /// Create a Groth16 proof from a full witness assignment (index 0 == `1`) and return the
-/// Ethereum `bytes` blob (§6b). Pure Rust — no witness calculator here (§9).
+/// Ethereum `bytes` blob (§6b; 256 bytes on BN254, 512 bytes on BLS12-381). Pure Rust — no
+/// witness calculator here (§9). The witness's field type selects the curve; it must match
+/// the key's curve.
 ///
 /// Native mode only: the proof verifies against the *matching* VK from the same setup —
 /// **not** against an unrelated deployed verifier (§9.2). Seeds the proving RNG securely (§14).
-pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> {
+pub fn prove_with_witness<F: CurveScalar>(pk: &ProvingKey, witness: Vec<F>) -> Result<Vec<u8>> {
+    let data = F::Engine::pk_of(&pk.inner)
+        .ok_or_else(|| crate::curve::mismatch("witness", F::Engine::CURVE, pk.curve()))?;
+    prove_data::<F::Engine>(data, witness)
+}
+
+/// Prove with curve-specific key data (the generic core of every `prove*` entry point).
+pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarField>) -> Result<Vec<u8>> {
     let proof = match &pk.source {
-        crate::setup::ProvingSource::Native(r1cs) => {
+        ProvingSource::Native(r1cs) => {
             if witness.len() != r1cs.num_wires {
                 return Err(Error::Setup(format!(
                     "witness has {} wires, R1CS expects {}",
@@ -29,32 +40,52 @@ pub fn prove_with_witness(pk: &ProvingKey, witness: Vec<Fr>) -> Result<Vec<u8>> 
                 r1cs: r1cs.clone(),
                 witness: Some(witness),
             };
+            // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
+            // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
+            // fails to verify. Check it here and report it as a witness error instead.
+            let cs = ConstraintSystem::<E::ScalarField>::new_ref();
+            circuit
+                .clone()
+                .generate_constraints(cs.clone())
+                .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
+            if let Some(unsatisfied) = cs
+                .which_is_unsatisfied()
+                .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
+            {
+                return Err(Error::Witness(format!(
+                    "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
+                )));
+            }
             let mut rng = rand::thread_rng();
-            Groth16::<Bn254>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
+            Groth16::<E>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
                 .map_err(|e| Error::Setup(format!("proving failed: {e}")))?
         }
         // Imported ceremony CRS: prove with snarkjs's QAP reduction (§8).
         #[cfg(feature = "native")]
-        crate::setup::ProvingSource::Ceremony(matrices) => {
+        ProvingSource::Ceremony(matrices) => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
-        // Imported legacy websnark/snarkjs-0.1.x CRS: prove with the g=7 websnark prover (§8).
+        // Imported legacy websnark/snarkjs-0.1.x CRS (BN254): the g=7 websnark prover (§8).
         #[cfg(feature = "native")]
-        crate::setup::ProvingSource::Legacy(matrices) => {
-            crate::websnark::prove_websnark(&pk.pk, matrices, &witness)?
-        }
+        ProvingSource::Legacy(matrices) => E::prove_legacy_crs(&pk.pk, matrices, &witness)?,
     };
-    Ok(proof_to_eth_bytes(&proof.a, &proof.b, &proof.c))
+    Ok(E::proof_to_bytes(&proof))
 }
 
 /// Prove from a precomputed witness file (`.wtns`, snarkjs/circom format), returning the
 /// Ethereum `bytes` proof (§6b). Pure Rust, no WASM — the witness may be produced by any
-/// tool. Releases the GIL around the proof (§10).
+/// tool. The `.wtns` prime must match the key's curve. Releases the GIL around the proof (§10).
 #[pyfunction]
 pub fn prove_wtns<'py>(py: Python<'py>, pk: &ProvingKey, wtns_path: &str) -> PyResult<Bound<'py, PyBytes>> {
-    let witness = crate::witness::read_wtns(wtns_path)?;
-    let bytes = py.allow_threads(|| prove_with_witness(pk, witness))?;
-    Ok(PyBytes::new_bound(py, &bytes))
+    let bytes = std::fs::read(wtns_path)
+        .map_err(|e| Error::Witness(format!("cannot read {wtns_path}: {e}")))?;
+    let proof = py.allow_threads(|| {
+        dispatch!(&pk.inner, AnyPk, data, E => {
+            let witness = crate::witness::parse_wtns_as::<<E as Pairing>::ScalarField>(&bytes)?;
+            prove_data::<E>(data, witness)
+        })
+    })?;
+    Ok(PyBytes::new_bound(py, &proof))
 }
 
 /// Generate the witness in-process by running the circuit's `.wasm` under wasmi (§9.1), then
@@ -74,15 +105,17 @@ pub fn prove<'py>(
     pk: &ProvingKey,
     inputs: &Bound<'_, pyo3::types::PyDict>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let wasm = pk.wasm.as_ref().ok_or_else(|| {
-        crate::error::Error::Witness(
-            "this ProvingKey has no witness calculator; use setup_circom(...) to enable prove(pk, inputs), or prove_wtns(pk, wtns_path)".into(),
-        )
-    })?;
     let flat = pydict_to_inputs(inputs)?;
     let bytes = py.allow_threads(|| -> crate::error::Result<Vec<u8>> {
-        let witness = crate::wasm_witness::generate(wasm, &flat)?;
-        prove_with_witness(pk, witness)
+        dispatch!(&pk.inner, AnyPk, data, E => {
+            let wasm = data.wasm.as_ref().ok_or_else(|| {
+                crate::error::Error::Witness(
+                    "this ProvingKey has no witness calculator; use setup_circom(...) to enable prove(pk, inputs), or prove_wtns(pk, wtns_path)".into(),
+                )
+            })?;
+            let witness = crate::wasm_witness::generate_as::<<E as Pairing>::ScalarField>(wasm, &flat)?;
+            prove_data::<E>(data, witness)
+        })
     })?;
     Ok(PyBytes::new_bound(py, &bytes))
 }
@@ -162,6 +195,7 @@ fn pydict_to_json_inputs(inputs: &Bound<'_, pyo3::types::PyDict>) -> PyResult<St
 /// `circuit_json_path` is the compiled circom-1 circuit (e.g. Tornado's `withdraw.json`);
 /// `inputs` maps each named input signal to an int (or nested lists of ints). Together with
 /// `import_websnark_pk` / `import_snarkjs_pk`, this is the fully Node-free Tornado Mode-A path.
+/// BN254 only (circom-1 has no other prime); a key on another curve raises `ValueError`.
 #[cfg(feature = "native")]
 #[pyfunction]
 pub fn prove_legacy<'py>(
@@ -170,6 +204,7 @@ pub fn prove_legacy<'py>(
     circuit_json_path: &str,
     inputs: &Bound<'_, pyo3::types::PyDict>,
 ) -> PyResult<Bound<'py, PyBytes>> {
+    crate::curve::require_bn254(pk.curve(), "prove_legacy")?;
     let circuit_json = std::fs::read_to_string(circuit_json_path)
         .map_err(|e| Error::Witness(format!("cannot read {circuit_json_path}: {e}")))?;
     let inputs_json = pydict_to_json_inputs(inputs)?;

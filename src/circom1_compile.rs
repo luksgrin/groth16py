@@ -161,14 +161,18 @@ pub fn compile_circom1(circom_path: &str, link_libraries: &[String]) -> Result<S
 /// is given, also writes it there. Because the output is wire-identical to the original circom-1
 /// compiler, the result stays compatible with the deployed legacy keys/verifier (R-C1). Includes
 /// (e.g. circomlib) are resolved relative to the source file, as circom-1 does.
+///
+/// BN254 only: circom-1 has no `--prime` option, so `curve` must be `"bn254"`.
 #[pyfunction]
-#[pyo3(signature = (circom_path, link_libraries = Vec::new(), out = None))]
+#[pyo3(signature = (circom_path, link_libraries = Vec::new(), out = None, curve = "bn254"))]
 pub fn compile_legacy(
     py: Python<'_>,
     circom_path: &str,
     link_libraries: Vec<String>,
     out: Option<&str>,
+    curve: &str,
 ) -> PyResult<String> {
+    crate::curve::require_bn254(crate::curve::Curve::parse(curve)?, "compile_legacy (circom-1)")?;
     let json = py.allow_threads(|| compile_circom1(circom_path, &link_libraries))?;
     if let Some(path) = out {
         std::fs::write(path, &json)

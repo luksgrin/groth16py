@@ -18,7 +18,7 @@ test-native:
 
 dev:
 	uv venv
-	uv pip install maturin pytest
+	uv pip install maturin pytest "titanoboa>=0.2.8,<0.3; python_version >= '3.10'"
 	uv run maturin develop
 
 pytest: dev

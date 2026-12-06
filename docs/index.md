@@ -1,6 +1,9 @@
 # groth16py
 
-**The complete BN254 Groth16 lifecycle for Python — pure Rust, no Node.js.** Setup, circuit compilation, witness generation, proving, verification, and **Solidity + Vyper** verifier export, spanning **both** circom generations.
+**The complete Groth16 lifecycle for Python, over BLS12-381 and BN254 — pure Rust, no Node.js.** Setup, circuit compilation, witness generation, proving, verification, and **Solidity + Vyper** verifier export, spanning **both** circom generations.
+
+!!! warning "Use BLS12-381 for new work"
+    On 2026-12-06 the Ethereum Foundation [advised](https://blog.ethereum.org/2026/12/06/bn254-security-warning) that BN254 be treated as insecure, without publishing the attack or a revised security level. groth16py 0.3 adds **BLS12-381** (`curve="bls12-381"`), which has a larger security margin and is verifiable on Ethereum through the EIP-2537 precompiles (Pectra). It is a larger margin rather than a proof of safety, which is why the curve is a parameter. BN254 stays the default only for compatibility with existing deployments. See [Curves](concepts.md#curves).
 
 `circom`, `snarkjs`, and `websnark` are the usual Groth16 toolchain — but they are Node.js tools, and the modern (circom-2) and legacy (circom-1) stacks are wire-incompatible with each other. groth16py implements both, in one pip-installable extension, so you can stand up a fresh circuit **or** meet an already-deployed verifier where it is — with no Node, no npm, and no external artifacts.
 
@@ -41,11 +44,11 @@ Both are validated end-to-end on the Tornado `withdraw` circuit — the legacy p
     ```python
     import groth16py
 
-    # circom-2, fully in-process: compile → setup → witness → prove → verify
-    pk, vk = groth16py.setup_circom(groth16py.circuit_path("withdraw", 2),
-                                    [groth16py.circomlib_path(2)])
-    proof  = groth16py.prove(pk, inputs)
+    # circom-2, fully in-process over BLS12-381: compile → setup → witness → prove → verify
+    pk, vk = groth16py.setup_circom("circuit.circom", curve="bls12-381")
+    proof  = groth16py.prove(pk, inputs)           # 512-byte EIP-2537 proof
     assert groth16py.Verifier(vk).verify(proof, public_inputs)
+    open("Verifier.vy", "w").write(vk.to_vyper())  # EIP-2537 Vyper verifier
     ```
 
 === "Rust"
@@ -57,7 +60,7 @@ Both are validated end-to-end on the Tornado `withdraw` circuit — the legacy p
 
     ```rust
     // The pairing check is pure arkworks — no witness, no WASM.
-    let pvk = groth16py::verify::prepare(&vk);
+    let pvk = groth16py::verify::prepare_as::<ark_bls12_381::Bls12_381>(&vk)?;
     let ok = groth16py::verify::verify_core(&pvk, &proof, &public_inputs)?;
     ```
 

@@ -8,6 +8,7 @@
 use std::io::{Cursor, Read};
 
 use ark_bn254::Fr;
+use ark_ff::PrimeField;
 use num_bigint::BigUint;
 
 use crate::error::{Error, Result};
@@ -16,15 +17,26 @@ const WTNS_MAGIC: &[u8; 4] = b"wtns";
 const WTNS_SEC_HEADER: u32 = 1;
 const WTNS_SEC_DATA: u32 = 2;
 
-/// Read a `.wtns` witness file into a full assignment (§9).
+/// Read a BN254 `.wtns` witness file into a full assignment (§9). See [`read_wtns_as`].
 pub fn read_wtns(path: &str) -> Result<Vec<Fr>> {
-    let bytes =
-        std::fs::read(path).map_err(|e| Error::Witness(format!("cannot read {path}: {e}")))?;
-    parse_wtns(&bytes)
+    read_wtns_as(path)
 }
 
-/// Parse the snarkjs/circom `.wtns` binary format into field elements.
+/// Read a `.wtns` witness file over the scalar field `F`.
+pub fn read_wtns_as<F: PrimeField>(path: &str) -> Result<Vec<F>> {
+    let bytes =
+        std::fs::read(path).map_err(|e| Error::Witness(format!("cannot read {path}: {e}")))?;
+    parse_wtns_as(&bytes)
+}
+
+/// Parse a BN254 snarkjs/circom `.wtns`. See [`parse_wtns_as`].
 pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
+    parse_wtns_as(bytes)
+}
+
+/// Parse the snarkjs/circom `.wtns` binary format into elements of `F`, rejecting a witness
+/// whose header prime is not `F`'s modulus (i.e. computed for another curve).
+pub fn parse_wtns_as<F: PrimeField>(bytes: &[u8]) -> Result<Vec<F>> {
     let mut cur = Cursor::new(bytes);
 
     let mut magic = [0u8; 4];
@@ -46,7 +58,17 @@ pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
         match sec_type {
             WTNS_SEC_HEADER => {
                 field_bytes = read_u32(&mut cur)? as usize;
-                cur.set_position(cur.position() + field_bytes as u64); // prime (unused)
+                let mut prime = vec![0u8; field_bytes];
+                read_exact(&mut cur, &mut prime)?;
+                let prime = BigUint::from_bytes_le(&prime);
+                let want: BigUint = F::MODULUS.into();
+                if prime != want {
+                    return Err(Error::Curve(format!(
+                        ".wtns was computed over {} but the proving key's field is {}",
+                        crate::r1cs::describe_prime(&prime),
+                        crate::r1cs::describe_prime(&want)
+                    )));
+                }
                 n_witness = read_u32(&mut cur)? as usize;
             }
             WTNS_SEC_DATA => data_region = Some((start, sec_size)),
@@ -65,7 +87,7 @@ pub fn parse_wtns(bytes: &[u8]) -> Result<Vec<Fr>> {
     let mut buf = vec![0u8; field_bytes];
     for _ in 0..n_witness {
         read_exact(&mut dcur, &mut buf)?;
-        out.push(Fr::from(BigUint::from_bytes_le(&buf)));
+        out.push(F::from(BigUint::from_bytes_le(&buf)));
     }
     Ok(out)
 }

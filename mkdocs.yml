@@ -1,5 +1,5 @@
 site_name: groth16py
-site_description: arkworks-backed BN254 Groth16 for Python — setup, compile, witness, prove, verify, Solidity export. Pure Rust, no Node.
+site_description: arkworks-backed Groth16 for Python over BLS12-381 and BN254 — setup, compile, witness, prove, verify, Solidity/Vyper export. Pure Rust, no Node.
 site_url: https://luksgrin.github.io/groth16py/
 repo_url: https://github.com/luksgrin/groth16py
 repo_name: luksgrin/groth16py

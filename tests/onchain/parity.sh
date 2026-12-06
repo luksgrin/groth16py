@@ -2,7 +2,8 @@
 # On-chain parity check (§11.4): emit the bytes-style verifier via groth16py's OWN Python
 # API, deploy it to anvil, and confirm the deployed verifyProof agrees with the library —
 # genuine proof -> true, tampered input -> false. This exercises the Fp2 swap and pairing
-# ordering against the real EVM alt_bn128 precompiles.
+# ordering against the real EVM alt_bn128 precompiles, and (with vyper installed) the
+# BLS12-381 Vyper verifier against anvil's EIP-2537 precompiles (Prague).
 #
 # Requires: foundry (anvil/forge/cast), uv (with the extension built via `uv run maturin
 # develop`), jq, python3.
@@ -37,8 +38,8 @@ w=[int.from_bytes(p[i*32:(i+1)*32],'big') for i in range(8)]
 print(f'[{w[0]},{w[1]}]', f'[[{w[2]},{w[3]}],[{w[4]},{w[5]}]]', f'[{w[6]},{w[7]}]')
 ")
 
-# 2. Start a throwaway anvil.
-anvil --silent &
+# 2. Start a throwaway anvil (Prague: alt_bn128 + the EIP-2537 BLS12-381 precompiles).
+anvil --silent --hardfork prague &
 ANVIL=$!
 trap 'kill $ANVIL 2>/dev/null || true' EXIT
 sleep 2
@@ -96,6 +97,31 @@ open('$HERE/src/VerifierSnarkjsVy.vy', 'w').write(vk.to_vyper(style='snarkjs'))
     VBAD_S=$(cast call --rpc-url "$RPC" "$VADDR_S" "$SIG" "$A" "$B" "$C" "[$BAD]")
     echo "  vyper snarkjs genuine -> $VOK_S, tampered -> $VBAD_S"
     [ "$VOK_S" = "true" ] && [ "$VBAD_S" = "false" ] || { echo "FAIL: vyper snarkjs-style parity"; exit 1; }
+
+    # 6. BLS12-381 (EIP-2537): set up mul.circom over BLS12-381, prove, emit the Vyper verifier,
+    #    and check genuine -> true, wrong input -> false, malformed proof -> revert.
+    BLS_OUT=$( cd "$ROOT" && uv run python -c "
+import groth16py
+pk, vk = groth16py.setup_circom('$ROOT/tests/fixtures/mul.circom', curve='bls12-381')
+proof = groth16py.prove(pk, {'a': 3, 'b': 4})
+assert groth16py.Verifier(vk).verify(proof, [12])
+open('$HERE/src/VerifierBls.vy', 'w').write(vk.to_vyper())
+bad = bytearray(proof); bad[127] ^= 1
+print('0x' + proof.hex(), '0x' + bytes(bad).hex())
+" | tail -n 1 )
+    read -r BLS_PROOF BLS_BAD <<< "$BLS_OUT"
+    VADDR_BLS=$(cast send --rpc-url "$RPC" --private-key "$KEY" --create "$($VYPER -f bytecode "$HERE/src/VerifierBls.vy")" --json | jq -r .contractAddress)
+    echo "deployed Vyper BLS12-381 at $VADDR_BLS"
+    BSIG="verifyProof(bytes,uint256[1])(bool)"
+    BOK=$(cast call --rpc-url "$RPC" "$VADDR_BLS" "$BSIG" "$BLS_PROOF" "[12]")
+    BWRONG=$(cast call --rpc-url "$RPC" "$VADDR_BLS" "$BSIG" "$BLS_PROOF" "[13]")
+    if cast call --rpc-url "$RPC" "$VADDR_BLS" "$BSIG" "$BLS_BAD" "[12]" >/dev/null 2>&1; then
+        BMAL="no-revert"
+    else
+        BMAL="revert"
+    fi
+    echo "  vyper bls12-381 genuine -> $BOK, wrong input -> $BWRONG, malformed -> $BMAL"
+    [ "$BOK" = "true" ] && [ "$BWRONG" = "false" ] && [ "$BMAL" = "revert" ] || { echo "FAIL: vyper bls12-381 parity"; exit 1; }
 else
     echo "  (vyper not installed — skipping Vyper on-chain parity)"
 fi

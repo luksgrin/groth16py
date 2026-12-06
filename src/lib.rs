@@ -1,21 +1,26 @@
-//! `groth16py` — arkworks-backed Python bindings for the BN254 Groth16 lifecycle.
+//! `groth16py` — arkworks-backed Python bindings for the Groth16 lifecycle over BLS12-381
+//! (recommended) and BN254 (default, for existing deployments).
 //!
 //! This crate is *glue only* (§1.1): every cryptographic capability is delegated to an
 //! existing arkworks / circom-compat crate (§4.1). The modules here handle encoding
 //! conversions, the PyO3 boundary, and the Solidity verifier template.
 //!
 //! Module map (§4):
-//!   - [`encoding`] — snarkjs / Ethereum <-> arkworks conversions (§6)
+//!   - [`curve`]    — curve ids, the per-curve glue trait, dispatch macros
+//!   - [`encoding`] — snarkjs / Ethereum <-> arkworks conversions for BN254 (§6)
+//!   - [`bls12_381`] — EIP-2537 byte encoding + snarkjs codec for BLS12-381
 //!   - [`vk`]       — VerifyingKey import/export/serialize (§5)
 //!   - [`verify`]   — proof verification, WASM-free (§10)
 //!   - [`r1cs`]     — pure-Rust circom `.r1cs` reader, no wasmer (§9.1)
 //!   - [`witness`]  — witness generation via `circom-witnesscalc`, pure Rust (§9)
 //!   - [`prove`]    — proving via `ark-groth16` (§9)
 //!   - [`setup`]    — local single-party setup / ceremony import (§8)
-//!   - [`solidity`] — Solidity verifier emitter (§7)
+//!   - [`solidity`] — Solidity verifier emitter (§7, BN254)
+//!   - [`vyper`]    — Vyper verifier emitter (BN254 alt_bn128 / BLS12-381 EIP-2537)
 
 use pyo3::prelude::*;
 
+pub mod bls12_381;
 #[cfg(feature = "native")]
 pub mod circom1;
 #[cfg(feature = "native")]
@@ -24,6 +29,7 @@ pub mod circom1_compile;
 pub mod circom_reduction;
 #[cfg(feature = "native")]
 pub mod compile;
+pub mod curve;
 pub mod encoding;
 pub mod error;
 #[cfg(feature = "native")]
@@ -56,6 +62,11 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // --- module-level functions (§10) ---
     m.add_function(wrap_pyfunction!(setup::setup, m)?)?;
+    m.add_function(wrap_pyfunction!(curve::scalar_field, m)?)?;
+    m.add(
+        "SUPPORTED_CURVES",
+        pyo3::types::PyTuple::new_bound(py, curve::Curve::ALL.iter().map(|c| c.id())),
+    )?;
     m.add_function(wrap_pyfunction!(prove::prove_wtns, m)?)?;
     // In-process circom compile + wasmi witness generation build only under the `native`
     // feature (§9.1): setup straight from .circom, and prove(pk, inputs).
