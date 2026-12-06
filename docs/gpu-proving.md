@@ -36,11 +36,26 @@ package index, as its README describes:
 pip install groth16-zorch 'frx[cuda12]' --extra-index-url https://fractalyze.github.io/pypi/simple/
 ```
 
+!!! warning "Pin frx for groth16-zorch 0.1.2"
+    With the `frx` / `frxlib` **0.10.2** that pip picks by default, groth16-zorch 0.1.2's
+    prover aborts inside XLA (`RET_CHECK failure ... algebraic_simplifier`), even on
+    groth16-zorch's own test fixture — independently of groth16py. The CPU tier proves
+    correctly with:
+
+    ```bash
+    pip install groth16-zorch==0.1.2 "frx==0.10.1" "frxlib==0.10.1" "zk-dtypes==0.0.16"
+    ```
+
+    This is the set the cross-tool CI job uses. The GPU tier has not been tested here; if you
+    use it, keep the CUDA plugins at the version that matches your `frx`, and check a proof
+    with `groth16-zorch circom verify` or groth16py first.
+
 groth16-zorch installs only on **CPython 3.11** (its `frxlib` dependency ships cp311 wheels
-only) and, for this route, on **Linux x86_64** — the platform the cross-tool CI job runs on.
-So the proving step (3) must run on such a machine. Steps 1, 2 and 4 use only groth16py and run
-anywhere groth16py does (Linux, macOS, Windows; CPython ≥ 3.9); copy `circuit.zkey` and
-`witness.wtns` to the proving machine and `proof.json` / `public.json` back.
+only), on **Linux x86_64** — where the cross-tool CI job runs — or macOS on Apple Silicon (per
+its README; the recipe also passed there locally). So the proving step (3) must run on such a
+machine. Steps 1, 2 and 4 use only groth16py and run anywhere groth16py does (Linux, macOS,
+Windows; CPython ≥ 3.9); copy `circuit.zkey` and `witness.wtns` to the proving machine and
+`proof.json` / `public.json` back.
 
 ## 2. Once per circuit: compile, set up, export
 
@@ -141,10 +156,10 @@ with `snarkjs groth16 verify` or `groth16-zorch circom verify`.
   in between. For small and medium circuits, `groth16py.prove(pk, inputs)` in one process is
   simpler. No performance figures are given here: measure on your own circuit and hardware.
 - **A separate third-party project.** groth16-zorch is developed by Fractalyze
-  (Apache-2.0), with its own release cycle, platform support (CPython 3.11, Linux x86_64 for
-  this route) and dependencies (`frx`, `frxlib`). groth16py only guarantees the files it
-  writes and reads; the cross-tool CI job checks the combination with the groth16-zorch release
-  on PyPI.
+  (Apache-2.0), with its own release cycle, platform support (CPython 3.11 only) and
+  dependencies (`frx`, `frxlib` — see the pin above). groth16py only guarantees the files it
+  writes and reads; the cross-tool CI job checks the combination with groth16-zorch 0.1.2 from
+  PyPI.
 - **The same files work with snarkjs and rapidsnark.** At step 3 you can instead run
   `snarkjs groth16 prove circuit.zkey witness.wtns proof.json public.json` (BN254 and
   BLS12-381) or rapidsnark's `prover circuit.zkey witness.wtns proof.json public.json`

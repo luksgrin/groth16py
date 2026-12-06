@@ -135,8 +135,9 @@ groth16py.generate_witness(pk, {"a": 3, "b": 11}, "witness.wtns")
 ```
 
 ```bash
-# On a Linux x86_64 machine with Python 3.11 (CPU, or GPU with CUDA 12):
-pip install groth16-zorch            # GPU: see the tutorial for the CUDA 12 install line
+# On a machine with Python 3.11 (Linux x86_64 or Apple Silicon macOS). groth16-zorch 0.1.2
+# needs frx 0.10.1: it aborts with the 0.10.2 pip picks by default. GPU: see the tutorial.
+pip install groth16-zorch==0.1.2 "frx==0.10.1" "frxlib==0.10.1" "zk-dtypes==0.0.16"
 groth16-zorch circom prove circuit.zkey witness.wtns proof.json public.json
 ```
 
@@ -155,9 +156,10 @@ runs exactly that recipe against groth16-zorch from PyPI. Know the limits before
 
 - **BN254 only** — groth16-zorch cannot prove BLS12-381 circuits, which groth16py recommends for
   new work since the 2026-12-06 Ethereum Foundation BN254 advisory (see [Curves](#curves)).
-- **CPython 3.11 on Linux x86_64** for the proving step (groth16-zorch's `frxlib` dependency
-  ships cp311 wheels only); the other steps run wherever groth16py does, and the files can be
-  copied across.
+- **CPython 3.11** (Linux x86_64, or macOS on Apple Silicon) for the proving step
+  (groth16-zorch's `frxlib` dependency ships cp311 wheels only); the other steps run wherever
+  groth16py does, and the files can be copied across. groth16-zorch 0.1.2 must be paired with
+  `frx==0.10.1` (see the tutorial).
 - **Only worthwhile for large circuits** — witness generation stays on the CPU in groth16py and
   only proving moves to the GPU. No performance figures are claimed here; measure your circuit.
 - The same exported `.zkey` / `.wtns` also work with **snarkjs** (`snarkjs groth16 prove`, BN254
