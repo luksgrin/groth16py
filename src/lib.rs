@@ -17,6 +17,7 @@
 //!   - [`setup`]    — local single-party setup / ceremony import (§8)
 //!   - [`solidity`] — Solidity verifier emitter (§7, BN254)
 //!   - [`vyper`]    — Vyper verifier emitter (BN254 alt_bn128 / BLS12-381 EIP-2537)
+//!   - [`zkey_export`] — snarkjs `.zkey` writer (for snarkjs / rapidsnark / groth16-zorch)
 //!   - [`circom_reduction`] — the snarkjs/circom QAP reduction (native setup + imported zkeys)
 
 use pyo3::prelude::*;
@@ -48,6 +49,7 @@ pub mod wasm_witness;
 #[cfg(feature = "native")]
 pub mod websnark;
 pub mod witness;
+pub mod zkey_export;
 #[cfg(feature = "native")]
 pub mod zkey;
 
@@ -68,6 +70,8 @@ fn _groth16py(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         pyo3::types::PyTuple::new_bound(py, curve::Curve::ALL.iter().map(|c| c.id())),
     )?;
     m.add_function(wrap_pyfunction!(prove::prove_wtns, m)?)?;
+    // Interop with snarkjs-compatible provers (snarkjs, rapidsnark, groth16-zorch).
+    m.add_function(wrap_pyfunction!(zkey_export::export_zkey, m)?)?;
     // In-process circom compile + wasmi witness generation build only under the `native`
     // feature (§9.1): setup straight from .circom, and prove(pk, inputs).
     #[cfg(feature = "native")]

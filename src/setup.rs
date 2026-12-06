@@ -89,6 +89,17 @@ impl ProvingKey {
         format!("ProvingKey(curve={:?})", self.curve().id())
     }
 
+    /// Whether `export_zkey` can write this key as a snarkjs `.zkey` that snarkjs, rapidsnark
+    /// and groth16-zorch prove correctly with: `True` for keys from `setup` / `setup_circom`
+    /// made by groth16py >= 0.4 and for `import_zkey` keys; `False` for native keys saved by
+    /// groth16py < 0.4 (different QAP basis) and legacy websnark/snarkjs-0.1.x keys.
+    #[getter]
+    pub fn zkey_exportable(&self) -> bool {
+        crate::dispatch!(&self.inner, AnyPk, data, _E => {
+            crate::zkey_export::not_exportable_reason(data).is_none()
+        })
+    }
+
     // Persistence (§8 B1): save/reload a proving key across process runs without recompiling.
 
     /// Serialize this proving key (curve tag + CRS + `.wasm` + constraints) to `path`.
