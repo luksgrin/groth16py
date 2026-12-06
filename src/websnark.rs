@@ -13,11 +13,11 @@ use ark_bn254::{Bn254, Fr, G1Affine, G1Projective, G2Projective};
 use ark_ec::{AffineRepr, CurveGroup, VariableBaseMSM};
 use ark_ff::Field;
 use ark_groth16::{Proof, ProvingKey};
-use ark_relations::r1cs::ConstraintMatrices;
 use ark_std::UniformRand;
 use num_bigint::BigUint;
 
 use crate::error::{Error, Result};
+use crate::r1cs::ConstraintMatrices;
 
 /// websnark's two-adic (2^28) root of unity for bn254 `Fr`, from FFT generator **g=7**
 /// (`websnark/src/bn128.js`: `buildFFT(..., bigInt(7))`). The FFT root defines the QAP

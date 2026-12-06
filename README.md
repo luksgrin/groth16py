@@ -39,6 +39,7 @@ exists (see [the toolchain landscape](#the-toolchain-landscape)).
 | **Setup** | single-party from `.r1cs`/`.circom` (labelled unsafe), **or import a snarkjs ceremony `.zkey`** (production path) |
 | **Curves** | **BLS12-381** and **BN254**, selected per key (`curve=`); keys remember their curve and every operation dispatches on it |
 | **Verifier export** | BN254: **Solidity** *and* **Vyper (0.4.x)**, canonical snarkjs `(a,b,c)` or websnark `bytes` ABI; reproduces a deployed verifier's constants byte-for-byte. BLS12-381: **Vyper (0.4.x)** on the **EIP-2537** precompiles. All checked on-chain against library proofs |
+| **Interop** | export the proving key as a snarkjs `.zkey` and witnesses as `.wtns`, convert snarkjs `proof.json` ⇄ calldata — so snarkjs, rapidsnark or [groth16-zorch](#gpu-proving-with-groth16-zorch-optional) (GPU) can do the proving step |
 | **Pure Rust** | no wasmer, no protoc, no clang; `abi3` wheels install with no toolchain |
 
 
@@ -103,7 +104,73 @@ proof = groth16py.prove(pk, inputs)
 
 # Prove from a precomputed witness produced by any tool:
 proof = groth16py.prove_wtns(pk, "circuit.wtns")
+
+# Hand the proving step to another prover (snarkjs, rapidsnark, groth16-zorch):
+groth16py.export_zkey(pk, "circuit.zkey")
+groth16py.generate_witness(pk, inputs, "witness.wtns")
+proof, public_inputs = groth16py.snarkjs_to_calldata(proof_json, public_json)
 ```
+
+
+## GPU proving with groth16-zorch (optional)
+
+The `.zkey` / `.wtns` export and proof-conversion APIs added in 0.4.0 exist to make
+[**groth16-zorch**](https://github.com/fractalyze/groth16-zorch) usable as an **optional GPU
+proving back end**, with groth16py as the front end: groth16py compiles the circuit, runs the
+setup, computes the witness, exports the verifier and turns the proof into on-chain calldata;
+groth16-zorch (a separate, third-party, Apache-2.0 project) only proves. The two exchange
+standard circom/snarkjs files — groth16py does not depend on or import groth16-zorch.
+
+```python
+import groth16py
+
+# Once per circuit (anywhere groth16py runs). groth16-zorch is BN254-only.
+pk, vk = groth16py.setup_circom("circuit.circom", curve="bn254")
+groth16py.export_zkey(pk, "circuit.zkey")
+open("verification_key.json", "w").write(vk.to_json())
+open("Verifier.vy", "w").write(vk.to_vyper(style="bytes"))
+
+# Per proof: the witness, computed in-process by groth16py.
+groth16py.generate_witness(pk, {"a": 3, "b": 11}, "witness.wtns")
+```
+
+```bash
+# On a machine with Python 3.11 (Linux x86_64 or Apple Silicon macOS). groth16-zorch 0.1.2
+# needs frx 0.10.1: it aborts with the 0.10.2 pip picks by default. GPU: see the tutorial.
+pip install groth16-zorch==0.1.2 "frx==0.10.1" "frxlib==0.10.1" "zk-dtypes==0.0.16"
+groth16-zorch circom prove circuit.zkey witness.wtns proof.json public.json
+```
+
+```python
+# Back in groth16py: verify, convert to calldata, submit.
+proof, public_inputs = groth16py.snarkjs_to_calldata(open("proof.json").read(),
+                                                     open("public.json").read())
+assert groth16py.Verifier(vk).verify(proof, public_inputs)
+# on-chain: Verifier.verifyProof(proof, public_inputs)
+```
+
+The full step-by-step tutorial is in the docs:
+[GPU proving with groth16-zorch](https://luksgrin.github.io/groth16py/gpu-proving/) (source:
+[`docs/gpu-proving.md`](docs/gpu-proving.md)); the CI job `cross-tool (groth16-zorch prover)`
+runs exactly that recipe against groth16-zorch from PyPI. Know the limits before choosing it:
+
+- **BN254 only** — groth16-zorch cannot prove BLS12-381 circuits, which groth16py recommends for
+  new work since the 2026-12-06 Ethereum Foundation BN254 advisory (see [Curves](#curves)).
+- **CPython 3.11** (Linux x86_64, or macOS on Apple Silicon) for the proving step
+  (groth16-zorch's `frxlib` dependency ships cp311 wheels only); the other steps run wherever
+  groth16py does, and the files can be copied across. groth16-zorch 0.1.2 must be paired with
+  `frx==0.10.1` (see the tutorial).
+- **Only worthwhile for large circuits** — witness generation stays on the CPU in groth16py and
+  only proving moves to the GPU. No performance figures are claimed here; measure your circuit.
+- The same exported `.zkey` / `.wtns` also work with **snarkjs** (`snarkjs groth16 prove`, BN254
+  and BLS12-381) and **rapidsnark** (`prover`, BN254); CI checks both.
+
+**Exportable keys.** `export_zkey` works for keys from `setup` / `setup_circom` made by groth16py
+≥ 0.4 and for `import_zkey` keys (re-exporting a snarkjs `.zkey` reproduces it byte for byte).
+snarkjs-style provers compute the quotient with circom's QAP reduction, so since 0.4 native setup
+generates its parameters in that basis; keys saved by earlier versions use arkworks' libsnark
+basis, still load and prove with groth16py, but are refused by `export_zkey`
+(`pk.zkey_exportable` is `False`) because other provers would turn them into invalid proofs.
 
 
 ## The toolchain landscape
@@ -220,7 +287,8 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
 | Proof bytes | 512: `A (G1, 128) ‖ B (G2, 256) ‖ C (G1, 128)`, EIP-2537 encoding | 256: `uint256[8]`, EIP-197 word order |
 | EVM precompiles | EIP-2537 (`0x0b`–`0x11`, Prague/Pectra) | EIP-196/197 (`0x06`–`0x08`) |
 | Verifier export | Vyper | Solidity, Vyper |
-| Legacy paths (circom-1, websnark, snarkjs-0.1.x, `.zkey`) | — | yes |
+| Legacy paths (circom-1, websnark, snarkjs-0.1.x, `.zkey` import) | — | yes |
+| `.zkey` / `.wtns` export | yes (snarkjs) | yes (snarkjs, rapidsnark, groth16-zorch) |
 
 **Selecting the curve.** `setup(r1cs_path, curve="bn254")` and
 `setup_circom(circom_path, link_libraries=[], curve="bn254")` take the curve; the `.r1cs` /
@@ -229,8 +297,10 @@ than silently reducing into the wrong field. `ProvingKey`, `VerifyingKey` and `V
 `.curve`, and `prove`, `prove_wtns`, `Verifier.verify`, `to_vyper`, `save`/`load` and `to_json`
 dispatch on it. Unknown curve ids raise `ValueError`; `groth16py.SUPPORTED_CURVES` lists the
 valid ones. snarkjs VK JSON with `"curve": "bls12381"` imports as BLS12-381. The legacy
-(circom-1 / websnark / snarkjs-0.1.x) and `.zkey` paths are BN254-only and raise `ValueError` if
-asked for another curve.
+(circom-1 / websnark / snarkjs-0.1.x) and `.zkey` import paths are BN254-only and raise
+`ValueError` if asked for another curve. `.zkey` / `.wtns` *export* works on both curves (the
+BLS12-381 key uses snarkjs's FFT domain, so snarkjs proves it); rapidsnark and groth16-zorch
+prove BN254 only.
 
 **BLS12-381 proof encoding** (EIP-2537): every `Fp` coordinate is 64 bytes big-endian whose top
 16 bytes are zero; an `Fp2` element `c0 + c1·u` is `c0 ‖ c1` (no swap, unlike BN254's EIP-197
@@ -246,6 +316,8 @@ and EdDSA work on BabyJubJub (a curve defined over BN254's `r`), and `compconsta
 curve; a BLS12-381 port of circomlib is out of scope for this release.
 
 **Key files.** `save` writes a curve tag; files written by 0.2.x carry none and load as BN254.
+Keys saved by 0.2.x / 0.3.x keep loading and proving in 0.4 (checked against key files saved by
+0.3.0); proving keys saved by 0.4 use new source tags that 0.3 cannot read.
 
 
 ## Build tiers
@@ -332,8 +404,6 @@ Smaller polish:
   boa (~2–3 min for `withdraw`), since boa is an interpreter. It's a one-time, off-the-hot-path
   step (compile once, reuse the `.json`), so this is low priority — but a faster JS engine or a
   native front-end would help.
-- **Proof/VK interop formats.** Proofs are emitted as the Ethereum `bytes` blob; a snarkjs-JSON
-  proof + `publicSignals` export (and its inverse) would round out interop.
 - **Ergonomics.** Richer input types (hex/decimal strings, not just ints), a fully-typed inputs
   mapping in the stubs, and finer-grained error messages.
 

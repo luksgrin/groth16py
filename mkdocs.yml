@@ -65,4 +65,5 @@ nav:
   - Python guide: python.md
   - Rust guide: rust.md
   - Compatibility: compatibility.md
+  - GPU proving (groth16-zorch): gpu-proving.md
   - Publishing: publishing.md

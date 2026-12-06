@@ -8,7 +8,9 @@ groth16py is designed to interoperate with the existing Groth16 ecosystem byte-f
 |---|---|---|---|
 | circom-2 source | ✅ compile | — | via the circom compiler crates |
 | **circom-1 source** (`circom@0.0.35`) | ✅ compile | — | wire-identical output (`compile_legacy`) |
-| snarkjs `.zkey` (modern ceremony) | ✅ import | — | `CircomReduction` proving |
+| snarkjs `.zkey` (modern ceremony) | ✅ import | ✅ `export_zkey` | `CircomReduction` proving; re-export of an imported `.zkey` is byte-identical; native keys from ≥ 0.4 export on both curves |
+| snarkjs/circom `.wtns` | ✅ `prove_wtns` | ✅ `generate_witness` | version 2, the curve's prime in the header |
+| snarkjs `proof.json` + `public.json` | ✅ `snarkjs_to_calldata`, `verify_snarkjs` | ✅ `calldata_to_snarkjs` | from snarkjs, rapidsnark, groth16-zorch |
 | snarkjs 0.1.x `"groth"` PK JSON | ✅ import | — | projective, `z==0` infinity |
 | websnark `.bin` PK | ✅ import | — | Montgomery, `(0,1)` infinity |
 | snarkjs / websnark VK JSON | ✅ | ✅ (`to_json`) | |
@@ -21,7 +23,22 @@ groth16py is designed to interoperate with the existing Groth16 ecosystem byte-f
 | `Verifier.vy` (Vyper 0.4.x, both ABIs) | — | ✅ | `to_vyper(style="snarkjs" \| "bytes")` |
 | `Verifier.vy` BLS12-381 (EIP-2537) | — | ✅ | `to_vyper()` on a BLS12-381 key |
 
-The legacy rows (circom-1, websnark, snarkjs-0.1.x, `.zkey`) are BN254-only; everything else works on both curves.
+The legacy rows (circom-1, websnark, snarkjs-0.1.x) and `.zkey` **import** are BN254-only; everything else works on both curves.
+
+## External provers
+
+The `.zkey` + `.wtns` exports are proven by other tools, and their `proof.json` comes back through `snarkjs_to_calldata` (see [GPU proving with groth16-zorch](gpu-proving.md) for the full recipe):
+
+| Prover | BN254 | BLS12-381 | Checked in CI by |
+|---|---|---|---|
+| snarkjs `groth16 prove` | ✅ | ✅ | `tests/test_external_provers.py` (job *cross-tool (snarkjs + rapidsnark provers)*) |
+| rapidsnark `prover` | ✅ | — (rapidsnark: "zkey curve not supported") | same job |
+| groth16-zorch `circom prove` | ✅ | — (BN254-only) | `tests/test_groth16_zorch.py` (job *cross-tool (groth16-zorch prover)*) |
+
+Two details make a natively generated key provable by them:
+
+- **QAP basis of the H query.** These provers evaluate $A\cdot B - C$ on the odd points of a domain of twice the size and expect $H_i = L_{2i+1}(\tau)/\delta$; arkworks' default (libsnark) reduction uses $H_i = \tau^i Z(\tau)/\delta$ instead. Since 0.4, `setup` / `setup_circom` generate their parameters in the circom basis. Keys saved by older versions keep proving with groth16py but `export_zkey` refuses them (`ProvingKey.zkey_exportable`).
+- **FFT generator.** snarkjs's roots of unity are $\mathrm{nqr}^t$ with nqr the smallest quadratic non-residue. On BN254 that equals arkworks' root; on BLS12-381 it does not ($5$ vs $7$), so groth16py's circom reduction always uses snarkjs's generator.
 
 ## Targeting a deployed verifier (Mode A)
 
@@ -54,7 +71,7 @@ The same CRS is serialized three incompatible ways; groth16py normalizes all int
 |---|---|---|---|
 | snarkjs 0.1.x JSON | decimal, standard | `z == 0` (projective `[x, y, z]`) | $(c_0, c_1)$ |
 | websnark `.bin` | Montgomery, LE | $(0, 1)$ | $(c_0, c_1)$ |
-| modern `.zkey` | Montgomery, framed | $(0, 0)$ | $(c_0, c_1)$ |
+| modern `.zkey` | Montgomery, framed (coefficients as $v \cdot R^2 \bmod r$) | $(0, 0)$ | $(c_0, c_1)$ |
 
 Ethereum proof/VK byte layouts additionally swap the G2 Fp2 words, which the emitter and importers account for.
 
@@ -71,5 +88,7 @@ Every compatibility claim is exercised:
 | witness | in-process circom-1 witness == snarkjs 0.1.20's (28 300 signals) | byte comparison |
 | FFT domain | auto-detected proof verifies for both g=7 (deployed) and g=5 (fresh snarkjs) keys | in-library |
 | bindings | Python proof bytes, verify, imports | `pytest` against the built wheel |
+| `.zkey` / `.wtns` export | export → `import_zkey` → prove → verify under the original VK; snarkjs fixture re-exports byte-identically; 0.3.0 key files still load and prove | in-library (`cargo test`, `pytest`) |
+| external provers | snarkjs (BN254 + BLS12-381), rapidsnark (BN254), groth16-zorch (BN254) prove from the exports; groth16py verifies; groth16-zorch's proof also verifies in the emitted Vyper verifier | the cross-tool CI jobs |
 
-CI runs the crypto core (`cargo test`), the native surface (`cargo test --features native`), the `pytest` matrix (Linux/macOS/Windows × 3.9/3.12), and the anvil parity job.
+CI runs the crypto core (`cargo test`), the native surface (`cargo test --features native`), the `pytest` matrix (Linux/macOS/Windows × 3.9/3.12), the anvil parity job, and the two cross-tool jobs (groth16-zorch on Python 3.11; snarkjs + rapidsnark).

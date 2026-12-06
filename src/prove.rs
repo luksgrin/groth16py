@@ -1,11 +1,13 @@
 //! Proving via `ark-groth16` (§9, §10).
 
 use ark_ec::pairing::Pairing;
+use ark_groth16::r1cs_to_qap::{LibsnarkReduction, R1CSToQAP};
 use ark_groth16::Groth16;
-use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
+use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystem};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::circom_reduction::CircomReduction;
 use crate::curve::{CurveScalar, CurveSpec};
 use crate::error::{Error, Result};
 use crate::r1cs::R1csCircuit;
@@ -28,41 +30,13 @@ pub fn prove_with_witness<F: CurveScalar>(pk: &ProvingKey, witness: Vec<F>) -> R
 /// Prove with curve-specific key data (the generic core of every `prove*` entry point).
 pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarField>) -> Result<Vec<u8>> {
     let proof = match &pk.source {
-        ProvingSource::Native(r1cs) => {
-            if witness.len() != r1cs.num_wires {
-                return Err(Error::Setup(format!(
-                    "witness has {} wires, R1CS expects {}",
-                    witness.len(),
-                    r1cs.num_wires
-                )));
-            }
-            let circuit = R1csCircuit {
-                r1cs: r1cs.clone(),
-                witness: Some(witness),
-            };
-            // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
-            // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
-            // fails to verify. Check it here and report it as a witness error instead.
-            let cs = ConstraintSystem::<E::ScalarField>::new_ref();
-            circuit
-                .clone()
-                .generate_constraints(cs.clone())
-                .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
-            if let Some(unsatisfied) = cs
-                .which_is_unsatisfied()
-                .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
-            {
-                return Err(Error::Witness(format!(
-                    "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
-                )));
-            }
-            let mut rng = rand::thread_rng();
-            Groth16::<E>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
-                .map_err(|e| Error::Setup(format!("proving failed: {e}")))?
-        }
+        // Keys from groth16py < 0.4: arkworks' libsnark reduction.
+        ProvingSource::Native(r1cs) => prove_r1cs::<E, LibsnarkReduction>(&pk.pk, r1cs, witness)?,
+        // Native keys since 0.4: the snarkjs/circom reduction they were generated with.
+        ProvingSource::NativeCircom(r1cs) => prove_r1cs::<E, CircomReduction>(&pk.pk, r1cs, witness)?,
         // Imported ceremony CRS: prove with snarkjs's QAP reduction (§8).
         #[cfg(feature = "native")]
-        ProvingSource::Ceremony(matrices) => {
+        ProvingSource::Ceremony { matrices, .. } => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
         // Imported legacy websnark/snarkjs-0.1.x CRS (BN254): the g=7 websnark prover (§8).
@@ -70,6 +44,44 @@ pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarFie
         ProvingSource::Legacy(matrices) => E::prove_legacy_crs(&pk.pk, matrices, &witness)?,
     };
     Ok(E::proof_to_bytes(&proof))
+}
+
+/// Prove a native key (R1CS synthesizer) with the QAP reduction `Q` its parameters were made for.
+fn prove_r1cs<E: CurveSpec, Q: R1CSToQAP>(
+    pk: &ark_groth16::ProvingKey<E>,
+    r1cs: &crate::r1cs::R1cs<E::ScalarField>,
+    witness: Vec<E::ScalarField>,
+) -> Result<ark_groth16::Proof<E>> {
+    if witness.len() != r1cs.num_wires {
+        return Err(Error::Setup(format!(
+            "witness has {} wires, R1CS expects {}",
+            witness.len(),
+            r1cs.num_wires
+        )));
+    }
+    let circuit = R1csCircuit {
+        r1cs: r1cs.clone(),
+        witness: Some(witness),
+    };
+    // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
+    // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
+    // fails to verify. Check it here and report it as a witness error instead.
+    let cs = ConstraintSystem::<E::ScalarField>::new_ref();
+    circuit
+        .clone()
+        .generate_constraints(cs.clone())
+        .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
+    if let Some(unsatisfied) = cs
+        .which_is_unsatisfied()
+        .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
+    {
+        return Err(Error::Witness(format!(
+            "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
+        )));
+    }
+    let mut rng = rand::thread_rng();
+    Groth16::<E, Q>::create_random_proof_with_reduction(circuit, pk, &mut rng)
+        .map_err(|e| Error::Setup(format!("proving failed: {e}")))
 }
 
 /// Prove from a precomputed witness file (`.wtns`, snarkjs/circom format), returning the
@@ -118,6 +130,80 @@ pub fn prove<'py>(
         })
     })?;
     Ok(PyBytes::new_bound(py, &bytes))
+}
+
+/// Compute the witness in-process (the same `.wasm` + wasmi path as `prove(pk, inputs)`) and
+/// write it to `wtns_path` as a snarkjs/circom `.wtns` (version 2, the key's scalar-field prime
+/// in the header). Returns the public signals (outputs, then public inputs), i.e. what
+/// snarkjs/groth16-zorch write to `public.json`.
+///
+/// With [`crate::zkey_export::export_zkey`], this is the input pair snarkjs, rapidsnark and
+/// groth16-zorch prove from (`<prover> circuit.zkey witness.wtns proof.json public.json`).
+/// Requires a key carrying the circuit's `.wasm` (`setup_circom`, or `import_zkey` with
+/// `circom_path`). The inputs are checked against the circuit's constraints.
+#[cfg(feature = "native")]
+#[pyfunction]
+pub fn generate_witness(
+    py: Python<'_>,
+    pk: &ProvingKey,
+    inputs: &Bound<'_, pyo3::types::PyDict>,
+    wtns_path: &str,
+) -> PyResult<Vec<num_bigint::BigUint>> {
+    let flat = pydict_to_inputs(inputs)?;
+    let (bytes, public) = py.allow_threads(|| -> Result<(Vec<u8>, Vec<num_bigint::BigUint>)> {
+        dispatch!(&pk.inner, AnyPk, data, E => {
+            let wasm = data.wasm.as_ref().ok_or_else(|| {
+                Error::Witness(
+                    "this ProvingKey has no witness calculator; use setup_circom(...) or import_zkey(..., circom_path) to enable generate_witness".into(),
+                )
+            })?;
+            let witness = crate::wasm_witness::generate_as::<<E as Pairing>::ScalarField>(wasm, &flat)?;
+            check_witness::<E>(data, &witness)?;
+            let n_public = data.pk.vk.gamma_abc_g1.len() - 1;
+            let public = witness[1..=n_public].iter().map(|x| (*x).into()).collect();
+            Ok((crate::witness::wtns_bytes(&witness), public))
+        })
+    })?;
+    std::fs::write(wtns_path, bytes).map_err(|e| Error::Witness(format!("cannot write {wtns_path}: {e}")))?;
+    Ok(public)
+}
+
+/// Reject a witness that does not satisfy the key's constraints (so a bad input surfaces here,
+/// not as an invalid proof from an external prover).
+#[cfg(feature = "native")]
+fn check_witness<E: CurveSpec>(data: &PkData<E>, witness: &[E::ScalarField]) -> Result<()> {
+    match &data.source {
+        ProvingSource::Native(r1cs) | ProvingSource::NativeCircom(r1cs) => {
+            if witness.len() != r1cs.num_wires {
+                return Err(Error::Witness(format!(
+                    "witness has {} wires, R1CS expects {}",
+                    witness.len(),
+                    r1cs.num_wires
+                )));
+            }
+            let eval = |lc: &[(usize, E::ScalarField)]| -> E::ScalarField {
+                lc.iter().map(|&(w, c)| witness[w] * c).sum()
+            };
+            for (i, con) in r1cs.constraints.iter().enumerate() {
+                if eval(&con.a) * eval(&con.b) != eval(&con.c) {
+                    return Err(Error::Witness(format!(
+                        "the inputs do not satisfy the circuit (constraint {i} fails)"
+                    )));
+                }
+            }
+        }
+        ProvingSource::Ceremony { .. } | ProvingSource::Legacy(_) => {
+            // Imported keys carry only A and B; check the wire count against the CRS.
+            if witness.len() != data.pk.a_query.len() {
+                return Err(Error::Witness(format!(
+                    "witness has {} wires, the key expects {}",
+                    witness.len(),
+                    data.pk.a_query.len()
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Flatten a Python input dict `{signal: int | [int, ...] | [[...], ...]}` into

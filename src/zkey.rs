@@ -6,7 +6,7 @@
 //! single-party `setup`.
 //!
 //! Adapted from `ark-circom` (arkworks-rs/circom-compat, MIT/Apache — GPL-compatible) for
-//! arkworks 0.5. The load-bearing subtlety is the field encoding: snarkjs stores curve
+//! arkworks 0.5/0.6. The load-bearing subtlety is the field encoding: snarkjs stores curve
 //! coordinates in **Montgomery form**, so we set them via `Fq::new_unchecked` (no extra
 //! multiply by R), and coefficients are stored times `R^2`, undone in `deserialize_fr`.
 
@@ -16,11 +16,11 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ff::{BigInt, PrimeField, Zero};
 use ark_groth16::{ProvingKey, VerifyingKey};
-use ark_relations::r1cs::ConstraintMatrices;
 use ark_serialize::CanonicalDeserialize;
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::{Error, Result};
+use crate::r1cs::ConstraintMatrices;
 
 type BigInteger = BigInt<4>; // BN254 field elements are 256-bit
 
@@ -30,17 +30,27 @@ fn err<E: std::fmt::Display>(e: E) -> Error {
 
 /// Parse a snarkjs Groth16 `.zkey` into `(ProvingKey, ConstraintMatrices)`.
 pub fn read_zkey(bytes: &[u8]) -> Result<(ProvingKey<Bn254>, ConstraintMatrices<Fr>)> {
+    let (pk, matrices, _) = read_zkey_full(bytes)?;
+    Ok((pk, matrices))
+}
+
+/// [`read_zkey`], plus the raw bytes of the contributions section (10), if present, so that a
+/// `.zkey` re-export ([`crate::zkey_export`]) can reproduce the ceremony transcript.
+#[allow(clippy::type_complexity)]
+pub fn read_zkey_full(
+    bytes: &[u8],
+) -> Result<(ProvingKey<Bn254>, ConstraintMatrices<Fr>, Option<Vec<u8>>)> {
     let mut cur = Cursor::new(bytes);
     let mut bin = BinFile::new(&mut cur)?;
     let pk = bin.proving_key()?;
     let matrices = bin.matrices()?;
-    Ok((pk, matrices))
+    let mpc = bin.raw_section(10)?;
+    Ok((pk, matrices, mpc))
 }
 
 #[derive(Clone)]
 struct Section {
     position: u64,
-    #[allow(dead_code)]
     size: usize,
 }
 
@@ -84,6 +94,16 @@ impl<'a, R: Read + Seek> BinFile<'a, R> {
         let pos = self.section(id)?.position;
         self.reader.seek(SeekFrom::Start(pos)).map_err(err)?;
         Ok(())
+    }
+
+    fn raw_section(&mut self, id: u32) -> Result<Option<Vec<u8>>> {
+        let Some(sec) = self.sections.get(&id).and_then(|v| v.first()).cloned() else {
+            return Ok(None);
+        };
+        self.reader.seek(SeekFrom::Start(sec.position)).map_err(err)?;
+        let mut buf = vec![0u8; sec.size];
+        self.reader.read_exact(&mut buf).map_err(err)?;
+        Ok(Some(buf))
     }
 
     fn header(&mut self) -> Result<HeaderGroth> {
@@ -187,7 +207,15 @@ struct HeaderGroth {
 impl HeaderGroth {
     fn read<R: Read>(mut reader: &mut R) -> Result<Self> {
         let n8q = u32::deserialize_uncompressed(&mut reader).map_err(err)?;
-        skip(&mut reader, n8q as usize)?; // q (field modulus)
+        let mut q = vec![0u8; n8q as usize];
+        reader.read_exact(&mut q).map_err(err)?;
+        let q = num_bigint::BigUint::from_bytes_le(&q);
+        let bn254_q: num_bigint::BigUint = Fq::MODULUS.into();
+        if q != bn254_q {
+            return Err(Error::Curve(
+                "this .zkey is not over BN254 (import_zkey supports BN254 keys only)".into(),
+            ));
+        }
         let n8r = u32::deserialize_uncompressed(&mut reader).map_err(err)?;
         skip(&mut reader, n8r as usize)?; // r (scalar modulus)
         let n_vars = u32::deserialize_uncompressed(&mut reader).map_err(err)? as usize;

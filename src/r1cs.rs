@@ -17,8 +17,8 @@ use std::io::{Cursor, Read};
 
 use ark_bn254::Fr;
 use ark_ff::PrimeField;
-use ark_relations::r1cs::{
-    ConstraintSynthesizer, ConstraintSystemRef, LinearCombination, SynthesisError, Variable,
+use ark_relations::gr1cs::{
+    ConstraintSynthesizer, ConstraintSystemRef, LinearCombination, Matrix, SynthesisError, Variable,
 };
 use num_bigint::BigUint;
 
@@ -214,6 +214,25 @@ fn read_u64<T: AsRef<[u8]>>(cur: &mut Cursor<T>) -> Result<u64> {
     Ok(u64::from_le_bytes(b))
 }
 
+/// Sparse R1CS constraint matrices (`a[constraint] = [(coeff, wire), ...]`), as used to prove
+/// against imported keys. arkworks 0.5 shipped this as `ark_relations::r1cs::ConstraintMatrices`;
+/// arkworks 0.6 (generalized R1CS) dropped it, so it lives here with the same fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstraintMatrices<F> {
+    /// Number of instance variables, including the constant `1`.
+    pub num_instance_variables: usize,
+    /// Number of witness (private) variables.
+    pub num_witness_variables: usize,
+    /// Number of constraints (excluding the public-input constraints).
+    pub num_constraints: usize,
+    pub a_num_non_zero: usize,
+    pub b_num_non_zero: usize,
+    pub c_num_non_zero: usize,
+    pub a: Matrix<F>,
+    pub b: Matrix<F>,
+    pub c: Matrix<F>,
+}
+
 /// An R1CS circuit for `ark-groth16`: the constraint structure, plus an optional full
 /// witness assignment (index 0 == `1`) that is present when proving and absent at setup.
 #[derive(Clone)]
@@ -257,7 +276,8 @@ impl<F: PrimeField> ConstraintSynthesizer<F> for R1csCircuit<F> {
             lc
         };
         for con in &constraints {
-            cs.enforce_constraint(to_lc(&con.a), to_lc(&con.b), to_lc(&con.c))?;
+            let (a, b, c) = (to_lc(&con.a), to_lc(&con.b), to_lc(&con.c));
+            cs.enforce_r1cs_constraint(|| a, || b, || c)?;
         }
         Ok(())
     }

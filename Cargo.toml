@@ -1,6 +1,6 @@
 [package]
 name = "groth16py"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 # GPL-3.0 to match the circom compiler crates linked for in-process witness graph building.
 license = "GPL-3.0"
@@ -27,8 +27,6 @@ native = [
     "dep:wast",
     "dep:tempfile",
     "dep:byteorder",
-    "dep:ark-poly",
-    "dep:ark-std",
     "dep:parser",
     "dep:type_analysis",
     "dep:constraint_generation",
@@ -44,19 +42,25 @@ native = [
 pyo3 = { version = "0.22", features = ["abi3-py39", "num-bigint"] }
 
 # --- Curves, fields, pairing ---
-# arkworks 0.5 across the tree (ark-groth16 / ark-poly / the circom compiler crates all pin 0.5),
-# so there is a single ark-bn254 rather than duplicating 0.4 + 0.5. BLS12-381 is the recommended
+# arkworks 0.6 across the tree (the git-pinned circom compiler crates do not depend on arkworks),
+# so there is a single copy of each ark-* crate. The persisted key formats (arkworks
+# CanonicalSerialize) are unchanged from 0.5: `tests/test_compat_v0_3.py` re-saves 0.3.0 keys
+# byte-for-byte. BLS12-381 is the recommended
 # curve; BN254 is kept for compatibility with existing deployments (see `src/curve.rs`).
-ark-bn254 = "0.5"
-ark-bls12-381 = "0.5"
-ark-ec = "0.5"
-ark-ff = "0.5"
-ark-serialize = "0.5"
-ark-relations = "0.5"
+ark-bn254 = "0.6"
+ark-bls12-381 = "0.6"
+ark-ec = "0.6"
+ark-ff = "0.6"
+ark-serialize = "0.6"
+ark-relations = "0.6"
 
 # --- Groth16 setup / prove / verify (§4.1) ---
 # ark-relations (above) provides the ConstraintSynthesizer used to feed r1cs + witness in.
-ark-groth16 = { version = "0.5", default-features = false }
+ark-groth16 = { version = "0.6", default-features = false }
+# ark-poly for the snarkjs/circom QAP reduction (`src/circom_reduction.rs`), used by native setup
+# and by imported `.zkey` keys. Both are already dependencies of ark-groth16.
+ark-poly = "0.6"
+ark-std = "0.6"
 
 # --- In-process witness generation: PURE RUST, NO WASMER (§9.1, `native` feature) ---
 # We compile .circom in-process with circom's own compiler crates (pure Rust — only LALRPOP
@@ -64,10 +68,8 @@ ark-groth16 = { version = "0.5", default-features = false }
 # calculator). circom is GPL-3.0, hence this crate's license. Pinned to the rev build-circuit
 # v0.1.1 resolves to, for reproducibility.
 # zkey (ceremony proving-key) import reads snarkjs's section-framed binary; byteorder for
-# the little-endian section framing. ark-poly for the snarkjs QAP reduction (CircomReduction).
+# the little-endian section framing.
 byteorder = { version = "1", optional = true }
-ark-poly = { version = "0.5", optional = true }
-ark-std = { version = "0.5", optional = true }
 wasmi = { version = "0.40", optional = true }
 # circom emits the witness calculator as WAT text (with legacy opcodes like `get_local`);
 # `wast` pinned to the exact version circom uses assembles it to binary wasm — replicating

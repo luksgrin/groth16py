@@ -7,18 +7,22 @@
 //!
 //! Format: `b"g16pk2" || curve tag (1 byte) || body`. 0.2.x files (`b"g16pk1" || body`) carry
 //! no tag and are BN254. The body is the same for every curve, generic over its scalar field.
+//!
+//! Proving-source tags: `0` native setup in the libsnark QAP basis (groth16py < 0.4), `1` imported
+//! `.zkey` (matrices), `2` legacy websnark/snarkjs-0.1.x key, `3` native setup in the circom QAP
+//! basis (groth16py >= 0.4), `4` imported `.zkey` with its contributions section kept for a
+//! byte-faithful `.zkey` re-export. Tags 3 and 4 are new in 0.4; older versions reject them.
 
 use std::io::{Cursor, Read, Write};
 
 use ark_ec::pairing::Pairing;
 use ark_ff::PrimeField;
 use ark_groth16::ProvingKey as ArkProvingKey;
-use ark_relations::r1cs::ConstraintMatrices;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 
 use crate::curve::{Curve, CurveSpec};
 use crate::error::{Error, Result};
-use crate::r1cs::{Constraint, R1cs};
+use crate::r1cs::{Constraint, ConstraintMatrices, R1cs};
 use crate::setup::{AnyPk, PkData, ProvingKey, ProvingSource};
 use crate::{dispatch, with_curve};
 
@@ -170,9 +174,19 @@ fn write_body<E: Pairing>(buf: &mut Vec<u8>, pk: &PkData<E>) -> Result<()> {
             buf.push(0);
             w_r1cs(buf, r1cs)?;
         }
-        ProvingSource::Ceremony(m) => {
+        ProvingSource::NativeCircom(r1cs) => {
+            buf.push(3);
+            w_r1cs(buf, r1cs)?;
+        }
+        ProvingSource::Ceremony { matrices, mpc: None } => {
             buf.push(1);
-            w_matrices(buf, m)?;
+            w_matrices(buf, matrices)?;
+        }
+        ProvingSource::Ceremony { matrices, mpc: Some(mpc) } => {
+            buf.push(4);
+            w_matrices(buf, matrices)?;
+            wu64(buf, mpc.len())?;
+            buf.extend_from_slice(mpc);
         }
         ProvingSource::Legacy(m) => {
             buf.push(2);
@@ -218,8 +232,22 @@ fn read_body<E: CurveSpec>(cur: &mut Cursor<&[u8]>) -> Result<ProvingKey> {
     cur.read_exact(&mut tag).map_err(io)?;
     let source = match tag[0] {
         0 => ProvingSource::Native(r_r1cs(cur)?),
-        1 => ProvingSource::Ceremony(Box::new(r_matrices(cur)?)),
+        1 => ProvingSource::Ceremony {
+            matrices: Box::new(r_matrices(cur)?),
+            mpc: None,
+        },
         2 => ProvingSource::Legacy(Box::new(r_matrices(cur)?)),
+        3 => ProvingSource::NativeCircom(r_r1cs(cur)?),
+        4 => {
+            let matrices = Box::new(r_matrices(cur)?);
+            let n = ru64(cur)?;
+            let mut mpc = vec![0u8; n];
+            cur.read_exact(&mut mpc).map_err(io)?;
+            ProvingSource::Ceremony {
+                matrices,
+                mpc: Some(mpc),
+            }
+        }
         other => return Err(Error::Setup(format!("unknown proving-key source tag {other}"))),
     };
 

@@ -88,6 +88,14 @@ class ProvingKey:
     def curve(self) -> CurveId:
         """`"bn254"` or `"bls12-381"`."""
 
+    @property
+    def zkey_exportable(self) -> bool:
+        """Whether `export_zkey` can write this key for snarkjs / rapidsnark / groth16-zorch:
+        `True` for keys from `setup` / `setup_circom` made by groth16py >= 0.4 and for
+        `import_zkey` keys; `False` for native keys saved by groth16py < 0.4 (their H query is
+        in arkworks' libsnark QAP basis, not the circom basis those provers use) and for legacy
+        websnark/snarkjs-0.1.x keys."""
+
     def save(self, path: str) -> None:
         """Serialize this proving key (CRS + `.wasm` + constraints) to a file, to reuse it in
         a later process without recompiling/re-importing (§8 B1). Native-feature build only."""
@@ -99,7 +107,10 @@ class ProvingKey:
 def setup(r1cs_path: str, curve: str = "bn254") -> tuple[ProvingKey, VerifyingKey]:
     """Native single-party setup from a circom `.r1cs` — UNSAFE for production funds
     (§8, §14). Pure Rust, no wasmer. `curve` must match the prime the `.r1cs` was compiled
-    for (`circom --prime bn128|bls12381`), else `ValueError`."""
+    for (`circom --prime bn128|bls12381`), else `ValueError`.
+
+    Since 0.4 the parameters are generated in the snarkjs/circom QAP basis, so the key can be
+    written with `export_zkey` and proven by snarkjs, rapidsnark or groth16-zorch."""
 
 def setup_circom(
     circom_path: str, link_libraries: list[str] = ..., curve: str = "bn254"
@@ -188,6 +199,50 @@ def prove_legacy(
     Tornado Mode-A path. BN254 only (a BLS12-381 key raises `ValueError`).
 
     Only present in a `native`-feature build."""
+
+def generate_witness(pk: ProvingKey, inputs: dict[str, object], wtns_path: str) -> list[int]:
+    """Compute the witness in-process (the circuit's `.wasm` under wasmi, as `prove` does),
+    check it against the circuit's constraints, and write it to `wtns_path` as a standard
+    snarkjs/circom `.wtns` (version 2, the key's scalar-field prime in the header; BN254 or
+    BLS12-381). Returns the public signals (outputs, then public inputs) — what an external
+    prover writes to `public.json`.
+
+    With `export_zkey`, this produces the inputs of `snarkjs groth16 prove`, rapidsnark's
+    `prover` and `groth16-zorch circom prove`. Requires a key carrying the `.wasm`
+    (`setup_circom`, or `import_zkey` with `circom_path`), else `WitnessError`; inputs that do
+    not satisfy the circuit raise `WitnessError`.
+
+    Only present in a `native`-feature build (bundled in the published wheels)."""
+
+def export_zkey(pk: ProvingKey, zkey_path: str) -> None:
+    """Write `pk` as a snarkjs Groth16 `.zkey` (all sections a prover reads, including the
+    coefficients and H-query sections), for proving with snarkjs, rapidsnark or groth16-zorch
+    from a `.wtns` written by `generate_witness`.
+
+    Works for keys from `setup` / `setup_circom` made by groth16py >= 0.4 (BN254 and BLS12-381;
+    rapidsnark and groth16-zorch prove BN254 only) and for `import_zkey` keys, whose re-export
+    reproduces the imported file. Raises `SetupError` when `pk.zkey_exportable` is `False`
+    (native keys saved by groth16py < 0.4, legacy websnark/snarkjs-0.1.x keys)."""
+
+def snarkjs_to_calldata(
+    proof_json: str, public_json: str, curve: str | None = None
+) -> tuple[bytes, list[int]]:
+    """Convert a snarkjs-format proof (`proof.json` text) and public signals (`public.json`
+    text) — as written by snarkjs, rapidsnark or groth16-zorch — into `(proof_bytes,
+    public_inputs)`: the Ethereum calldata groth16py's verifiers take (256 bytes on BN254, 512
+    on BLS12-381), for `Verifier.verify` or a `style="bytes"` verifier's `verifyProof`.
+
+    `curve` defaults to the JSON's `"curve"` field (`"bn128"` / `"bls12381"`), else BN254; if
+    both are given and disagree, `ValueError`. Off-curve / out-of-subgroup points, public
+    inputs `>= r` and non-Groth16 proofs raise `EncodingError`."""
+
+def calldata_to_snarkjs(
+    proof: bytes, public_inputs: Sequence[int], curve: str = "bn254"
+) -> tuple[str, str]:
+    """The reverse of `snarkjs_to_calldata`: an Ethereum proof blob (as returned by `prove`)
+    and integer public inputs -> `(proof_json, public_json)` strings in snarkjs format, accepted
+    by `snarkjs groth16 verify`, `groth16-zorch circom verify` and `Verifier.verify_snarkjs`.
+    Malformed proofs or inputs `>= r` raise `EncodingError`."""
 
 def prove(pk: ProvingKey, inputs: dict[str, object]) -> bytes:
     """Generate the witness in-process by running the circuit's `.wasm` under wasmi (pure
