@@ -20,6 +20,15 @@ classifiers = [
     "Intended Audience :: Developers",
 ]
 
+[project.optional-dependencies]
+# Test extras. `titanoboa` (py-evm with the Prague EIP-2537 precompiles) runs the on-chain check
+# of the emitted BLS12-381 Vyper verifier; it needs Python >= 3.10, so on 3.9 that test skips.
+test = [
+    "pytest",
+    "titanoboa>=0.2.8,<0.3; python_version >= '3.10'",
+    "py-evm>=0.12.1b1; python_version >= '3.10'",
+]
+
 [project.urls]
 Homepage = "https://github.com/luksgrin/groth16py"
 Repository = "https://github.com/luksgrin/groth16py"

@@ -1,7 +1,8 @@
 name: CI
 
 # Runs on every push to main and on PRs (plus manual dispatch). cargo test (default + native),
-# maturin develop + pytest per platform, and an anvil on-chain parity job. Node-free; pure Rust
+# maturin develop + pytest per platform (incl. a titanoboa on-chain check of the BLS12-381 Vyper
+# verifier), and an anvil on-chain parity job (BN254 Solidity + Vyper, BLS12-381 Vyper). Node-free; pure Rust
 # (no protoc/wasmer); the native build pulls circom + boa.
 on:
   push:
@@ -39,7 +40,9 @@ jobs:
       # uv-managed venv; the wheel bundles the `native` feature (circom + wasmi) — no protoc,
       # no wasmer, no Node.
       - run: uv venv --python ${{ matrix.python-version }}
-      - run: uv pip install maturin pytest
+      # titanoboa (py-evm, Prague: EIP-2537 precompiles) drives the on-chain check of the
+      # BLS12-381 Vyper verifier; it needs Python >= 3.10, so the 3.9 legs skip that one test.
+      - run: uv pip install maturin pytest "titanoboa>=0.2.8,<0.3; python_version >= '3.10'" "py-evm>=0.12.1b1; python_version >= '3.10'"
       - run: uv run maturin develop
       - run: uv run pytest -v
 
@@ -52,7 +55,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: foundry-rs/foundry-toolchain@v1
-      # Emit both verifier styles (Solidity + Vyper) from the library, deploy to anvil, and
-      # confirm verifyProof agrees (genuine -> true, tampered -> false).
+      # Emit both verifier styles (Solidity + Vyper) from the library, deploy to anvil (Prague),
+      # and confirm verifyProof agrees (genuine -> true, tampered -> false), plus the BLS12-381
+      # Vyper verifier on the EIP-2537 precompiles.
       - run: uv venv && uv pip install maturin "vyper~=0.4.0" && uv run maturin develop
       - run: bash tests/onchain/parity.sh
