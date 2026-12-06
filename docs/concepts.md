@@ -80,7 +80,7 @@ groth16py's Groth16 core is generic over the pairing curve (arkworks' `Pairing`)
 
 | | BLS12-381 | BN254 |
 |---|---|---|
-| status | **recommended** (~128-bit) | compatibility only (~100-bit; the Ethereum Foundation advised on 2026-12-06 that it be treated as insecure) |
+| status | **recommended** (larger security margin; target-group estimates of roughly 117 to 126 bits) | compatibility only (roughly 100 bits estimated before the Ethereum Foundation advised on 2026-12-06 that it be treated as insecure) |
 | circom prime | `bls12381` | `bn128` |
 | proof bytes | 512 — `A ‖ B ‖ C`, EIP-2537 points | 256 — `uint256[8]`, EIP-197 words |
 | Ethereum precompiles | EIP-2537: G1MSM `0x0c`, PAIRING_CHECK `0x0f` (+ `0x0b`, `0x0d`, `0x0e`, `0x10`, `0x11`) | `0x06`, `0x07`, `0x08` |

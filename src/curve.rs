@@ -11,11 +11,11 @@
 //! `impl CurveScalar` for the arkworks pairing type (proof byte encoding + snarkjs JSON codec).
 //!
 //! Supported curves:
-//!   - `"bls12-381"` — recommended. ~128-bit security; Ethereum verifies it with the EIP-2537
-//!     precompiles (live since Pectra).
+//!   - `"bls12-381"` — recommended: a larger security margin than BN254. Ethereum verifies it
+//!     with the EIP-2537 precompiles (live since Pectra).
 //!   - `"bn254"` — the default, kept for compatibility with existing deployments (Tornado-style
-//!     verifiers, the alt_bn128 precompiles). Its ~100-bit security estimate is below current
-//!     recommendations; prefer BLS12-381 for anything new.
+//!     verifiers, the alt_bn128 precompiles). The Ethereum Foundation advised on 2026-12-06 that
+//!     it be treated as insecure; prefer BLS12-381 for anything new.
 
 use std::str::FromStr;
 

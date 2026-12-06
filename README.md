@@ -5,12 +5,16 @@ lifecycle — setup, witness generation, prove, verify, and Solidity/Vyper verif
 **pure Rust** — over **BLS12-381** (recommended) and **BN254** (default, for compatibility with
 existing deployments). The curve is a parameter: `curve="bls12-381"` or `curve="bn254"`.
 
-> **Security note.** On 2026-12-06 the Ethereum Foundation advised that BN254 be treated as
-> insecure (its ~100-bit security estimate after the exTNFS attacks is below current
-> recommendations). groth16py 0.3 therefore adds **BLS12-381** (~128-bit), verifiable on
-> Ethereum through the EIP-2537 precompiles live since Pectra. **Use BLS12-381 for anything
-> new.** BN254 remains the default only so existing code, keys and deployed verifiers keep
-> working unchanged. See [Curves](#curves).
+> **Security note.** On 2026-12-06 the Ethereum Foundation
+> [advised](https://blog.ethereum.org/2026/12/06/bn254-security-warning) that BN254 "should now
+> be treated as insecure, including against classical, non-quantum attackers". The advisory
+> publishes neither the attack nor a revised security level. groth16py 0.3 therefore adds
+> **BLS12-381**, which has a larger security margin and is verifiable on Ethereum through the
+> EIP-2537 precompiles live since Pectra. **Use BLS12-381 for anything new**, but read it as
+> "not BN254" rather than "proven safe": it is also a pairing-friendly curve, and the curve is a
+> parameter precisely so it can be swapped again. BN254 remains the default only so existing
+> code, keys and deployed verifiers keep working unchanged. See [Curves](#curves) and
+> [Security](#security).
 
 Not tied to any one circuit: the number of public inputs, the VK, and the circuit inputs
 are all general. It spans **both** Groth16 generations — the modern circom-2 / snarkjs-ceremony
@@ -210,7 +214,7 @@ This is validated end-to-end: a `prove_legacy` proof for the Tornado `withdraw` 
 
 | | `"bls12-381"` (recommended) | `"bn254"` (default, compatibility) |
 |---|---|---|
-| Security estimate | ~128-bit | ~100-bit — treat as insecure for new work |
+| Status | larger security margin; see [Security](#security) | treat as insecure (Ethereum Foundation advisory, 2026-12-06) |
 | circom prime | `bls12381` | `bn128` |
 | Scalar field `r` | `groth16py.scalar_field("bls12-381")` (255-bit) | `groth16py.scalar_field("bn254")` (254-bit) |
 | Proof bytes | 512: `A (G1, 128) ‖ B (G2, 256) ‖ C (G1, 128)`, EIP-2537 encoding | 256: `uint256[8]`, EIP-197 word order |
@@ -336,13 +340,23 @@ Smaller polish:
 
 ## Security
 
-**Curve choice.** BN254's security has been estimated at roughly 100 bits since the exTNFS
-improvements to discrete-log attacks in its pairing target group, and on 2026-12-06 the Ethereum
-Foundation advised that BN254 be treated as insecure. BLS12-381 (~128-bit) was added for that
-reason and is the curve to use for new circuits, keys and verifiers; Ethereum verifies it with the
-EIP-2537 precompiles. BN254 stays in groth16py — and stays the default — **only** for
-compatibility with existing deployments (e.g. already-deployed Tornado-style verifiers and their
-legacy keys); do not start new deployments on it.
+**Curve choice.** On 2026-12-06 the Ethereum Foundation
+[advised](https://blog.ethereum.org/2026/12/06/bn254-security-warning) that BN254 be treated as
+insecure, including against classical attackers. The advisory gives no attack details and no
+revised security level, so how weak BN254 now is, and whether other pairing-friendly curves are
+affected, is not public. What was known before it: tower-NFS (exTNFS) attacks on the pairing
+target group had already lowered BN254's estimate from the ~128 bits it was designed for to
+roughly 100 bits, while published estimates for BLS12-381's target group are roughly 117 to 126
+bits, with ~2^127 for its G1/G2 groups.
+
+BLS12-381 was added for that reason and is the curve to use for new circuits, keys and verifiers;
+Ethereum verifies it with the EIP-2537 precompiles. This is a larger margin, not a guarantee:
+BLS12-381 rests on the same kind of assumptions as BN254, and a system that must survive an
+unpublished attack on elliptic-curve or pairing discrete logs needs a hash-based proof system
+rather than a different curve. The curve is a parameter so that it can be replaced again. BN254
+stays in groth16py — and stays the default — **only** for compatibility with existing deployments
+(e.g. already-deployed Tornado-style verifiers and their legacy keys); do not start new
+deployments on it.
 
 Native setup is **single-party, not a ceremony** — never use its output for mainnet value;
 import ceremony VKs (or a legacy deployed key) for production. On-curve + correct-subgroup checks
