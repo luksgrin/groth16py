@@ -1,11 +1,13 @@
 //! Proving via `ark-groth16` (§9, §10).
 
 use ark_ec::pairing::Pairing;
+use ark_groth16::r1cs_to_qap::{LibsnarkReduction, R1CSToQAP};
 use ark_groth16::Groth16;
 use ark_relations::gr1cs::{ConstraintSynthesizer, ConstraintSystem};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::circom_reduction::CircomReduction;
 use crate::curve::{CurveScalar, CurveSpec};
 use crate::error::{Error, Result};
 use crate::r1cs::R1csCircuit;
@@ -28,41 +30,13 @@ pub fn prove_with_witness<F: CurveScalar>(pk: &ProvingKey, witness: Vec<F>) -> R
 /// Prove with curve-specific key data (the generic core of every `prove*` entry point).
 pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarField>) -> Result<Vec<u8>> {
     let proof = match &pk.source {
-        ProvingSource::Native(r1cs) => {
-            if witness.len() != r1cs.num_wires {
-                return Err(Error::Setup(format!(
-                    "witness has {} wires, R1CS expects {}",
-                    witness.len(),
-                    r1cs.num_wires
-                )));
-            }
-            let circuit = R1csCircuit {
-                r1cs: r1cs.clone(),
-                witness: Some(witness),
-            };
-            // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
-            // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
-            // fails to verify. Check it here and report it as a witness error instead.
-            let cs = ConstraintSystem::<E::ScalarField>::new_ref();
-            circuit
-                .clone()
-                .generate_constraints(cs.clone())
-                .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
-            if let Some(unsatisfied) = cs
-                .which_is_unsatisfied()
-                .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
-            {
-                return Err(Error::Witness(format!(
-                    "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
-                )));
-            }
-            let mut rng = rand::thread_rng();
-            Groth16::<E>::create_random_proof_with_reduction(circuit, &pk.pk, &mut rng)
-                .map_err(|e| Error::Setup(format!("proving failed: {e}")))?
-        }
+        // Keys from groth16py < 0.4: arkworks' libsnark reduction.
+        ProvingSource::Native(r1cs) => prove_r1cs::<E, LibsnarkReduction>(&pk.pk, r1cs, witness)?,
+        // Native keys since 0.4: the snarkjs/circom reduction they were generated with.
+        ProvingSource::NativeCircom(r1cs) => prove_r1cs::<E, CircomReduction>(&pk.pk, r1cs, witness)?,
         // Imported ceremony CRS: prove with snarkjs's QAP reduction (§8).
         #[cfg(feature = "native")]
-        ProvingSource::Ceremony(matrices) => {
+        ProvingSource::Ceremony { matrices, .. } => {
             crate::circom_reduction::prove_ceremony(&pk.pk, matrices, &witness)?
         }
         // Imported legacy websnark/snarkjs-0.1.x CRS (BN254): the g=7 websnark prover (§8).
@@ -70,6 +44,44 @@ pub(crate) fn prove_data<E: CurveSpec>(pk: &PkData<E>, witness: Vec<E::ScalarFie
         ProvingSource::Legacy(matrices) => E::prove_legacy_crs(&pk.pk, matrices, &witness)?,
     };
     Ok(E::proof_to_bytes(&proof))
+}
+
+/// Prove a native key (R1CS synthesizer) with the QAP reduction `Q` its parameters were made for.
+fn prove_r1cs<E: CurveSpec, Q: R1CSToQAP>(
+    pk: &ark_groth16::ProvingKey<E>,
+    r1cs: &crate::r1cs::R1cs<E::ScalarField>,
+    witness: Vec<E::ScalarField>,
+) -> Result<ark_groth16::Proof<E>> {
+    if witness.len() != r1cs.num_wires {
+        return Err(Error::Setup(format!(
+            "witness has {} wires, R1CS expects {}",
+            witness.len(),
+            r1cs.num_wires
+        )));
+    }
+    let circuit = R1csCircuit {
+        r1cs: r1cs.clone(),
+        witness: Some(witness),
+    };
+    // ark-groth16 only `debug_assert`s satisfiability, so a release build would turn a
+    // bad witness (wrong secret, stale Merkle root, ...) into a proof that silently
+    // fails to verify. Check it here and report it as a witness error instead.
+    let cs = ConstraintSystem::<E::ScalarField>::new_ref();
+    circuit
+        .clone()
+        .generate_constraints(cs.clone())
+        .map_err(|e| Error::Witness(format!("constraint synthesis failed: {e}")))?;
+    if let Some(unsatisfied) = cs
+        .which_is_unsatisfied()
+        .map_err(|e| Error::Witness(format!("constraint check failed: {e}")))?
+    {
+        return Err(Error::Witness(format!(
+            "the inputs do not satisfy the circuit (first unsatisfied constraint: {unsatisfied})"
+        )));
+    }
+    let mut rng = rand::thread_rng();
+    Groth16::<E, Q>::create_random_proof_with_reduction(circuit, pk, &mut rng)
+        .map_err(|e| Error::Setup(format!("proving failed: {e}")))
 }
 
 /// Prove from a precomputed witness file (`.wtns`, snarkjs/circom format), returning the

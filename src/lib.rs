@@ -17,6 +17,7 @@
 //!   - [`setup`]    — local single-party setup / ceremony import (§8)
 //!   - [`solidity`] — Solidity verifier emitter (§7, BN254)
 //!   - [`vyper`]    — Vyper verifier emitter (BN254 alt_bn128 / BLS12-381 EIP-2537)
+//!   - [`circom_reduction`] — the snarkjs/circom QAP reduction (native setup + imported zkeys)
 
 use pyo3::prelude::*;
 
@@ -25,7 +26,6 @@ pub mod bls12_381;
 pub mod circom1;
 #[cfg(feature = "native")]
 pub mod circom1_compile;
-#[cfg(feature = "native")]
 pub mod circom_reduction;
 #[cfg(feature = "native")]
 pub mod compile;

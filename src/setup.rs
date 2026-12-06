@@ -4,6 +4,7 @@ use ark_ec::pairing::Pairing;
 use ark_groth16::{Groth16, ProvingKey as ArkProvingKey};
 use pyo3::prelude::*;
 
+use crate::circom_reduction::CircomReduction;
 use crate::curve::{Curve, CurveScalar, CurveSpec};
 use crate::error::{Error, Result};
 use crate::r1cs::{R1cs, R1csCircuit};
@@ -12,11 +13,24 @@ use crate::{curve_enum, with_curve};
 
 /// How a proving key proves — which QAP reduction + where the constraints come from (§8).
 pub(crate) enum ProvingSource<F: ark_ff::Field> {
-    /// Native single-party setup: prove via `LibsnarkReduction` + the R1CS synthesizer.
+    /// Native single-party setup made by groth16py **< 0.4**: parameters (H query) in arkworks'
+    /// `LibsnarkReduction` basis; prove via that reduction + the R1CS synthesizer. Still loads
+    /// and proves, but cannot be exported as a `.zkey` (snarkjs-compatible provers use the
+    /// circom basis and would produce invalid proofs with it). Only `ProvingKey.load` creates it.
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
     Native(R1cs<F>),
+    /// Native single-party setup made by groth16py **>= 0.4**: parameters in the snarkjs/circom
+    /// basis ([`crate::circom_reduction::CircomReduction`]); prove via that reduction + the R1CS
+    /// synthesizer. Exportable as a `.zkey`.
+    NativeCircom(R1cs<F>),
     /// Imported snarkjs ceremony `.zkey`: prove via `CircomReduction` + these matrices (§8).
+    /// `mpc` keeps the zkey's raw contributions section (10) so a re-export reproduces it;
+    /// `None` for keys saved by groth16py < 0.4.
     #[cfg(feature = "native")]
-    Ceremony(Box<crate::r1cs::ConstraintMatrices<F>>),
+    Ceremony {
+        matrices: Box<crate::r1cs::ConstraintMatrices<F>>,
+        mpc: Option<Vec<u8>>,
+    },
     /// Imported legacy websnark/snarkjs-0.1.x key (BN254 only): prove via the manual g=7/g=5
     /// prover ([`crate::websnark`]), which auto-detects the CRS's FFT domain.
     #[cfg(feature = "native")]
@@ -105,12 +119,14 @@ pub(crate) fn setup_inner<E: CurveSpec>(
         r1cs: r1cs.clone(),
         witness: None,
     };
-    // Secure RNG per §14 — never a fixed seed.
+    // Secure RNG per §14 — never a fixed seed. The parameters are generated in the snarkjs/
+    // circom QAP basis (since 0.4), so the key can also be exported as a `.zkey` and proven by
+    // snarkjs, rapidsnark or groth16-zorch (see `crate::circom_reduction`).
     let mut rng = rand::thread_rng();
-    let pk = Groth16::<E>::generate_random_parameters_with_reduction(circuit, &mut rng)
+    let pk = Groth16::<E, CircomReduction>::generate_random_parameters_with_reduction(circuit, &mut rng)
         .map_err(|e| Error::Setup(format!("parameter generation failed: {e}")))?;
     let vk = VerifyingKey::from_ark(&pk.vk);
-    Ok((ProvingKey::new::<E>(pk, wasm, ProvingSource::Native(r1cs)), vk))
+    Ok((ProvingKey::new::<E>(pk, wasm, ProvingSource::NativeCircom(r1cs)), vk))
 }
 
 /// Native single-party Groth16 setup over a modern circom `.r1cs` (§8).
@@ -195,14 +211,21 @@ pub fn import_zkey(
         }
         None => None,
     };
-    Ok(py.allow_threads(|| -> Result<_> {
-        let (pk, matrices) = crate::zkey::read_zkey(&zkey_bytes)?;
-        let vk = VerifyingKey::from_ark(&pk.vk);
-        Ok((
-            ProvingKey::new::<ark_bn254::Bn254>(pk, wasm, ProvingSource::Ceremony(Box::new(matrices))),
-            vk,
-        ))
-    })?)
+    Ok(py.allow_threads(|| proving_key_from_zkey(&zkey_bytes, wasm))?)
+}
+
+/// Build a (BN254) [`ProvingKey`] + [`VerifyingKey`] from the bytes of a snarkjs `.zkey`, with
+/// an optional circuit `.wasm` for in-process witness generation. The Rust core of
+/// [`import_zkey`].
+#[cfg(feature = "native")]
+pub fn proving_key_from_zkey(zkey_bytes: &[u8], wasm: Option<Vec<u8>>) -> Result<(ProvingKey, VerifyingKey)> {
+    let (pk, matrices, mpc) = crate::zkey::read_zkey_full(zkey_bytes)?;
+    let vk = VerifyingKey::from_ark(&pk.vk);
+    let source = ProvingSource::Ceremony {
+        matrices: Box::new(matrices),
+        mpc,
+    };
+    Ok((ProvingKey::new::<ark_bn254::Bn254>(pk, wasm, source), vk))
 }
 
 /// Import a legacy snarkjs 0.1.x `"groth"` proving key (JSON, `[x,y,z]` projective, standard-form

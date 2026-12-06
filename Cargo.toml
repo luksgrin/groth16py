@@ -27,8 +27,6 @@ native = [
     "dep:wast",
     "dep:tempfile",
     "dep:byteorder",
-    "dep:ark-poly",
-    "dep:ark-std",
     "dep:parser",
     "dep:type_analysis",
     "dep:constraint_generation",
@@ -59,6 +57,10 @@ ark-relations = "0.6"
 # --- Groth16 setup / prove / verify (§4.1) ---
 # ark-relations (above) provides the ConstraintSynthesizer used to feed r1cs + witness in.
 ark-groth16 = { version = "0.6", default-features = false }
+# ark-poly for the snarkjs/circom QAP reduction (`src/circom_reduction.rs`), used by native setup
+# and by imported `.zkey` keys. Both are already dependencies of ark-groth16.
+ark-poly = "0.6"
+ark-std = "0.6"
 
 # --- In-process witness generation: PURE RUST, NO WASMER (§9.1, `native` feature) ---
 # We compile .circom in-process with circom's own compiler crates (pure Rust — only LALRPOP
@@ -66,10 +68,8 @@ ark-groth16 = { version = "0.6", default-features = false }
 # calculator). circom is GPL-3.0, hence this crate's license. Pinned to the rev build-circuit
 # v0.1.1 resolves to, for reproducibility.
 # zkey (ceremony proving-key) import reads snarkjs's section-framed binary; byteorder for
-# the little-endian section framing. ark-poly for the snarkjs QAP reduction (CircomReduction).
+# the little-endian section framing.
 byteorder = { version = "1", optional = true }
-ark-poly = { version = "0.6", optional = true }
-ark-std = { version = "0.6", optional = true }
 wasmi = { version = "0.40", optional = true }
 # circom emits the witness calculator as WAT text (with legacy opcodes like `get_local`);
 # `wast` pinned to the exact version circom uses assembles it to binary wasm — replicating
