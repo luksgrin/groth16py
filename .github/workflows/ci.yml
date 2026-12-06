@@ -65,7 +65,7 @@ jobs:
 
   groth16-zorch:
     name: cross-tool (groth16-zorch prover)
-    # groth16-zorch (third-party, BN254-only) installs only on CPython 3.11 / Linux x86_64 here.
+    # groth16-zorch (third-party, BN254-only) installs only on CPython 3.11 (Linux x86_64 here).
     # groth16py exports the .zkey + .wtns, groth16-zorch (CPU tier, from PyPI) proves, and
     # groth16py verifies the proof and submits it to the emitted Vyper verifier (titanoboa).
     # GROTH16PY_REQUIRE_GROTH16_ZORCH=1 makes the test fail rather than skip if groth16-zorch
@@ -76,9 +76,31 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # groth16-zorch's own test fixture, for the control step below.
+      - uses: actions/checkout@v4
+        with:
+          repository: fractalyze/groth16-zorch
+          ref: v0.1.2
+          path: groth16-zorch-src
+          sparse-checkout: tests/circom/data
       - run: uv venv --python 3.11
-      - run: uv pip install maturin pytest "titanoboa>=0.2.8,<0.3" "py-evm>=0.12.1b1" groth16-zorch
-      - run: uv pip list
+      - run: uv pip install maturin pytest "titanoboa>=0.2.8,<0.3" "py-evm>=0.12.1b1" groth16-zorch==0.1.2
+      # Control (allowed to fail): with the frx 0.10.2 that pip resolves by default, groth16-zorch
+      # 0.1.2 aborts inside XLA (RET_CHECK in algebraic_simplifier) even on its own fixture, i.e.
+      # independently of groth16py's files.
+      - name: Control — groth16-zorch on its own fixture with default dependencies
+        continue-on-error: true
+        run: |
+          uv pip list | grep -Ei '^(frx|frxlib|zk-dtypes|groth16-zorch) '
+          d=groth16-zorch-src/tests/circom/data
+          uv run groth16-zorch circom prove $d/multiplier_3.zkey $d/multiplier_3.wtns "$RUNNER_TEMP/p.json" "$RUNNER_TEMP/s.json"
+      # The dependency set groth16-zorch 0.1.2 proves correctly with.
+      - run: uv pip install "frx==0.10.1" "frxlib==0.10.1" "zk-dtypes==0.0.16"
+      - name: Control — groth16-zorch on its own fixture with pinned frx
+        run: |
+          uv pip list | grep -Ei '^(frx|frxlib|zk-dtypes|groth16-zorch) '
+          d=groth16-zorch-src/tests/circom/data
+          uv run groth16-zorch circom prove $d/multiplier_3.zkey $d/multiplier_3.wtns "$RUNNER_TEMP/p.json" "$RUNNER_TEMP/s.json"
       - run: uv run maturin develop
       - run: uv run python -c "import frx, groth16_zorch; print(frx.devices(), groth16_zorch.__version__)"
       - run: uv run pytest -v -rs tests/test_groth16_zorch.py

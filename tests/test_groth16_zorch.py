@@ -10,8 +10,10 @@ This is the recipe of docs/gpu-proving.md, step for step:
    `verifyProof` on the emitted Vyper verifier (titanoboa); a tampered proof must fail.
 
 groth16-zorch (https://github.com/fractalyze/groth16-zorch) installs only where its `frxlib`
-wheels exist (CPython 3.11; Linux x86_64 — see its README for other platforms), so this module
-skips everywhere else. The dedicated CI job sets `GROTH16PY_REQUIRE_GROTH16_ZORCH=1`, which
+wheels exist (CPython 3.11 on Linux x86_64 or macOS arm64), so this module skips everywhere
+else. groth16-zorch 0.1.2 needs `frx==0.10.1 frxlib==0.10.1 zk-dtypes==0.0.16`: with the
+`frx 0.10.2` that pip resolves by default, its prover aborts inside XLA even on its own test
+fixture (see the CI job's control step). The dedicated CI job sets `GROTH16PY_REQUIRE_GROTH16_ZORCH=1`, which
 turns the skip into a failure so the job cannot pass without running it.
 """
 
@@ -42,7 +44,8 @@ boa = pytest.importorskip("boa", reason="titanoboa (Python >= 3.10) runs the on-
 def groth16_zorch_cli(*args, cwd):
     exe = shutil.which("groth16-zorch")
     cmd = [exe] if exe else [sys.executable, "-m", "groth16_zorch.cli"]
-    return subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True)
+    env = dict(os.environ, PYTHONUNBUFFERED="1")  # keep its progress output if it aborts
+    return subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True, env=env)
 
 
 def _errors(stderr: str) -> str:
@@ -88,7 +91,7 @@ def run_recipe(workdir: Path, circuit: str, link_libraries: list, inputs: dict):
 
 def _negate_a(proof: bytes) -> bytes:
     """Replace A by -A (still a valid curve point, so the proof decodes but must not verify)."""
-    q = 21888242871839275222246405745257275088696311157297823662689037844171701616543
+    q = 21888242871839275222246405745257275088696311157297823662689037894645226208583  # BN254 base field
     y = int.from_bytes(proof[32:64], "big")
     return proof[:32] + ((q - y) % q).to_bytes(32, "big") + proof[64:]
 
