@@ -2,7 +2,9 @@ name: CI
 
 # Runs on every push to main and on PRs (plus manual dispatch). cargo test (default + native),
 # maturin develop + pytest per platform (incl. a titanoboa on-chain check of the BLS12-381 Vyper
-# verifier), and an anvil on-chain parity job (BN254 Solidity + Vyper, BLS12-381 Vyper). Node-free; pure Rust
+# verifier), an anvil on-chain parity job (BN254 Solidity + Vyper, BLS12-381 Vyper), and cross-tool
+# jobs proving groth16py-exported .zkey/.wtns with groth16-zorch, snarkjs and rapidsnark. Node-free
+# library (Node appears only in the external-provers job); pure Rust
 # (no protoc/wasmer); the native build pulls circom + boa.
 on:
   push:
@@ -60,3 +62,52 @@ jobs:
       # Vyper verifier on the EIP-2537 precompiles.
       - run: uv venv && uv pip install maturin "vyper~=0.4.0" && uv run maturin develop
       - run: bash tests/onchain/parity.sh
+
+  groth16-zorch:
+    name: cross-tool (groth16-zorch prover)
+    # groth16-zorch (third-party, BN254-only) installs only on CPython 3.11 / Linux x86_64 here.
+    # groth16py exports the .zkey + .wtns, groth16-zorch (CPU tier, from PyPI) proves, and
+    # groth16py verifies the proof and submits it to the emitted Vyper verifier (titanoboa).
+    # GROTH16PY_REQUIRE_GROTH16_ZORCH=1 makes the test fail rather than skip if groth16-zorch
+    # cannot be imported, so this job only passes if the cross-tool test really ran.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: uv venv --python 3.11
+      - run: uv pip install maturin pytest "titanoboa>=0.2.8,<0.3" "py-evm>=0.12.1b1" groth16-zorch
+      - run: uv pip list
+      - run: uv run maturin develop
+      - run: uv run python -c "import frx, groth16_zorch; print(frx.devices(), groth16_zorch.__version__)"
+      - run: uv run pytest -v -rs tests/test_groth16_zorch.py
+        env:
+          GROTH16PY_REQUIRE_GROTH16_ZORCH: "1"
+
+  external-provers:
+    name: cross-tool (snarkjs + rapidsnark provers)
+    # Independent check of the exported .zkey / .wtns with the reference provers: snarkjs
+    # (BN254 + BLS12-381) and rapidsnark (BN254). Node is used only in this job; the library
+    # stays Node-free. GROTH16PY_REQUIRE_EXTERNAL=1 turns a missing tool into a failure.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g snarkjs@0.7.6
+      - name: Download rapidsnark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.0.8 -R iden3/rapidsnark -p 'rapidsnark-linux-x86_64-v0.0.8.zip' -D "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/rapidsnark-linux-x86_64-v0.0.8.zip" -d "$RUNNER_TEMP"
+          echo "RAPIDSNARK=$(find "$RUNNER_TEMP" -name prover -type f | head -1)" >> "$GITHUB_ENV"
+      - run: uv venv --python 3.12 && uv pip install maturin pytest && uv run maturin develop
+      - run: uv run pytest -v -rs tests/test_external_provers.py
+        env:
+          GROTH16PY_REQUIRE_EXTERNAL: "1"
