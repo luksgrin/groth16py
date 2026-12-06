@@ -1,4 +1,4 @@
-//! Witness `.wtns` reader — PURE RUST (§9.1).
+//! Witness `.wtns` reader and writer — PURE RUST (§9.1).
 //!
 //! Parses a precomputed `.wtns` file (snarkjs/circom format) into a full assignment
 //! `Vec<Fr>` (index 0 == the constant `1`). The witness may be produced by any tool; this
@@ -90,6 +90,41 @@ pub fn parse_wtns_as<F: PrimeField>(bytes: &[u8]) -> Result<Vec<F>> {
         out.push(F::from(BigUint::from_bytes_le(&buf)));
     }
     Ok(out)
+}
+
+/// Serialize a full assignment (index 0 == `1`) as a snarkjs/circom `.wtns` (version 2):
+///
+/// ```text
+/// "wtns" u32 version=2 u32 nSections=2
+/// section 1 (header): u32 n8, prime (n8 bytes LE), u32 nWitness
+/// section 2 (data):   nWitness values, n8 bytes LE each, standard (non-Montgomery) form
+/// ```
+///
+/// The prime is `F`'s modulus, so the file records which curve it was computed for (BN254 or
+/// BLS12-381); [`parse_wtns_as`], snarkjs, rapidsnark and groth16-zorch read it.
+pub fn wtns_bytes<F: PrimeField>(witness: &[F]) -> Vec<u8> {
+    use ark_ff::BigInteger;
+    let prime = F::MODULUS.to_bytes_le();
+    let n8 = prime.len();
+
+    let mut header = Vec::with_capacity(8 + n8);
+    header.extend((n8 as u32).to_le_bytes());
+    header.extend(&prime);
+    header.extend((witness.len() as u32).to_le_bytes());
+
+    let mut out = Vec::with_capacity(12 + 2 * 12 + header.len() + witness.len() * n8);
+    out.extend(WTNS_MAGIC);
+    out.extend(2u32.to_le_bytes());
+    out.extend(2u32.to_le_bytes());
+    out.extend(WTNS_SEC_HEADER.to_le_bytes());
+    out.extend((header.len() as u64).to_le_bytes());
+    out.extend(header);
+    out.extend(WTNS_SEC_DATA.to_le_bytes());
+    out.extend(((witness.len() * n8) as u64).to_le_bytes());
+    for w in witness {
+        out.extend(w.into_bigint().to_bytes_le());
+    }
+    out
 }
 
 fn read_exact<T: AsRef<[u8]>>(cur: &mut Cursor<T>, buf: &mut [u8]) -> Result<()> {

@@ -132,6 +132,80 @@ pub fn prove<'py>(
     Ok(PyBytes::new_bound(py, &bytes))
 }
 
+/// Compute the witness in-process (the same `.wasm` + wasmi path as `prove(pk, inputs)`) and
+/// write it to `wtns_path` as a snarkjs/circom `.wtns` (version 2, the key's scalar-field prime
+/// in the header). Returns the public signals (outputs, then public inputs), i.e. what
+/// snarkjs/groth16-zorch write to `public.json`.
+///
+/// With [`crate::zkey_export::export_zkey`], this is the input pair snarkjs, rapidsnark and
+/// groth16-zorch prove from (`<prover> circuit.zkey witness.wtns proof.json public.json`).
+/// Requires a key carrying the circuit's `.wasm` (`setup_circom`, or `import_zkey` with
+/// `circom_path`). The inputs are checked against the circuit's constraints.
+#[cfg(feature = "native")]
+#[pyfunction]
+pub fn generate_witness(
+    py: Python<'_>,
+    pk: &ProvingKey,
+    inputs: &Bound<'_, pyo3::types::PyDict>,
+    wtns_path: &str,
+) -> PyResult<Vec<num_bigint::BigUint>> {
+    let flat = pydict_to_inputs(inputs)?;
+    let (bytes, public) = py.allow_threads(|| -> Result<(Vec<u8>, Vec<num_bigint::BigUint>)> {
+        dispatch!(&pk.inner, AnyPk, data, E => {
+            let wasm = data.wasm.as_ref().ok_or_else(|| {
+                Error::Witness(
+                    "this ProvingKey has no witness calculator; use setup_circom(...) or import_zkey(..., circom_path) to enable generate_witness".into(),
+                )
+            })?;
+            let witness = crate::wasm_witness::generate_as::<<E as Pairing>::ScalarField>(wasm, &flat)?;
+            check_witness::<E>(data, &witness)?;
+            let n_public = data.pk.vk.gamma_abc_g1.len() - 1;
+            let public = witness[1..=n_public].iter().map(|x| (*x).into()).collect();
+            Ok((crate::witness::wtns_bytes(&witness), public))
+        })
+    })?;
+    std::fs::write(wtns_path, bytes).map_err(|e| Error::Witness(format!("cannot write {wtns_path}: {e}")))?;
+    Ok(public)
+}
+
+/// Reject a witness that does not satisfy the key's constraints (so a bad input surfaces here,
+/// not as an invalid proof from an external prover).
+#[cfg(feature = "native")]
+fn check_witness<E: CurveSpec>(data: &PkData<E>, witness: &[E::ScalarField]) -> Result<()> {
+    match &data.source {
+        ProvingSource::Native(r1cs) | ProvingSource::NativeCircom(r1cs) => {
+            if witness.len() != r1cs.num_wires {
+                return Err(Error::Witness(format!(
+                    "witness has {} wires, R1CS expects {}",
+                    witness.len(),
+                    r1cs.num_wires
+                )));
+            }
+            let eval = |lc: &[(usize, E::ScalarField)]| -> E::ScalarField {
+                lc.iter().map(|&(w, c)| witness[w] * c).sum()
+            };
+            for (i, con) in r1cs.constraints.iter().enumerate() {
+                if eval(&con.a) * eval(&con.b) != eval(&con.c) {
+                    return Err(Error::Witness(format!(
+                        "the inputs do not satisfy the circuit (constraint {i} fails)"
+                    )));
+                }
+            }
+        }
+        ProvingSource::Ceremony { .. } | ProvingSource::Legacy(_) => {
+            // Imported keys carry only A and B; check the wire count against the CRS.
+            if witness.len() != data.pk.a_query.len() {
+                return Err(Error::Witness(format!(
+                    "witness has {} wires, the key expects {}",
+                    witness.len(),
+                    data.pk.a_query.len()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Flatten a Python input dict `{signal: int | [int, ...] | [[...], ...]}` into
 /// `[(name, [values...])]` in row-major order — the shape the witness calculator wants.
 #[cfg(feature = "native")]

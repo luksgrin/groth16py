@@ -75,6 +75,7 @@ def circuit_path(name: str = "withdraw", version: int = 1) -> str:
 try:  # pragma: no cover
     from ._groth16py import (  # noqa: F401
         compile_legacy,
+        generate_witness,
         import_snarkjs_pk,
         import_websnark_pk,
         import_zkey,
@@ -89,6 +90,7 @@ try:  # pragma: no cover
         "import_snarkjs_pk",
         "import_websnark_pk",
         "prove",
+        "generate_witness",
         "prove_legacy",
         "compile_legacy",
     ]
